@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b101c"><title>GUITAR RACING</title><meta name="description" content="Game musik dengan lima jalur, lagu lokal, dan kontrol gamepad dan layar sentuh."><link rel="stylesheet" href="style.css?v=25"><link rel="stylesheet" href="duo.css?v=27"><link rel="icon" type="image/webp" href="guitar-logo.webp"></head>
+<body class="title-open">
+<section id="titleScreen" class="title-screen" aria-labelledby="gameName">
+  <div class="title-shade"></div>
+  <div class="title-content">
+    <img class="title-emblem" src="guitar-logo.webp" alt="" width="100" height="100">
+    <div class="title-brandplate"><h1 id="gameName"><span>GUITAR</span> <strong>RACING</strong></h1><p class="title-credit">by <b>Dian Inter</b></p></div>
+    <button class="title-start" type="button" id="titleStart" autofocus><span class="start-triangle" aria-hidden="true"></span> START</button>
+    <p class="title-controls">Keyboard <span> / </span> Stik Bluetooth <span> / </span> Layar Sentuh</p>
+  </div>
+</section>
+<div class="app" id="gameApp" hidden>
+<header>
+  <button class="brand brand-home" type="button" id="returnTitle" title="Kembali ke halaman awal" aria-label="Guitar Racing – kembali ke halaman awal"><img class="logo" src="guitar-logo.webp" alt="" width="44" height="44"><span><strong>GUITAR <span>RACING</span></strong><small>by Dian Inter</small></span></button>
+  <div class="header-right"><button class="iconbutton control-switch" id="controlSelect" title="Ganti perangkat kontrol">Ganti kontrol</button><div id="padStatus" class="status"><i></i><span>Stik belum terdeteksi</span></div><button class="iconbutton" id="fullscreen" title="Layar penuh">⛶ <span>Layar penuh</span></button></div>
+</header>
+<main>
+  <section class="game" id="game">
+    <div class="stage-top"><div><div class="eyebrow" id="playingState">SIAP BERMAIN</div><h1 id="songTitle">Pemanasan panggung</h1><p id="songArtist">Latihan ritme · 5 jalur</p></div><div class="score-container"><div class="eyebrow">SKOR</div><div id="score" class="score">000000</div></div></div>
+    
+    <div id="canvasWrap" class="canvas-wrap"><canvas id="highwayBase" aria-hidden="true"></canvas><div id="motionTails" class="motion-layer motion-tails" aria-hidden="true"></div><canvas id="highway" aria-label="Lintasan lima jalur nada"></canvas><div id="motionHeads" class="motion-layer motion-heads" aria-hidden="true"></div>
+      <div class="stage-hud" id="stageHud">
+        <div class="combo-console" id="comboConsole"><div class="console-kicker">KOMBO</div><div class="combo-display"><b id="combo">0</b><span class="multi" id="multi">1×</span></div><div class="accuracy-row"><span>AKURASI</span><b id="accuracy">—</b></div></div>
+        <div class="boost-console" id="boostConsole"><div class="console-kicker"><span>OVERDRIVE</span><b id="boostCount">0/20</b></div><div class="boost-meter" role="progressbar" aria-label="Energi overdrive" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0" id="boostMeter"><div id="boostFill"></div><div class="boost-ticks"></div></div><div id="boostHint" class="boost-hint">20 nada beruntun</div><button id="boostButton" class="boost-button" disabled><span class="bolt">ϟ</span><b id="boostButtonText">Aktifkan 2×</b><small id="boostKey">B / stik</small></button></div>
+      </div><div class="judge" id="judge"></div><div class="hold-status hide" id="holdStatus" aria-live="polite">TAHAN NADA</div><div class="overlay" id="overlay"><div class="intro" id="intro"><div class="intro-mark"><span></span><span></span><span></span><span></span><span></span></div><div class="eyebrow">WAKTUNYA NAIK PANGGUNG</div><h2>Rasakan ritmenya.</h2><p>Tekan tombol saat nada mencapai garis sasaran. Impor lagu favoritmu dan mainkan ritmenya.</p><button class="primary large" id="start">▶ Mulai bermain</button><div class="keyboardhint">A · S · D · F · G &nbsp; / &nbsp; Stik Bluetooth</div></div></div></div>
+    <div class="pad-deck" id="padDeck"><div class="pads" id="pads"></div><button type="button" class="whammy-button" id="whammyButton" aria-label="Whammy – tahan untuk menggelombangkan note panjang" aria-pressed="false" title="Tahan note panjang dan tombol ini untuk efek gelombang" disabled><span class="wave-icon" aria-hidden="true">∿</span><span><b>Whammy</b><small id="whammyKey">W</small></span></button><button type="button" class="touch-boost" id="touchBoost" aria-label="Aktifkan Overdrive 2 kali" disabled hidden><span class="bolt" aria-hidden="true">ϟ</span><span><b>Overdrive 2×</b><small id="touchBoostStatus">0/20</small></span></button></div>
+    <div class="transport"><button id="pause" class="playbutton" aria-label="Jeda / lanjutkan" title="Jeda / lanjutkan" disabled>Ⅱ</button><div class="timebar"><div id="progress" class="progress"></div></div><span id="time">0:00 / 0:32</span><label class="track-picker"><span>Tema lintasan</span><select id="trackTheme" aria-label="Tema lintasan diam" title="Pilih tekstur lintasan"><option value="steel">Baja</option><option value="ember">Bara</option><option value="neon">Neon</option></select></label><button id="qualityMode" class="iconbutton quality-button" title="Pilih kualitas grafis sebelum bermain" aria-pressed="false"><b id="qualityLabel">Grafis Penuh</b><small id="fpsReadout">— FPS</small></button><button class="iconbutton" id="stop" aria-label="Kembali ke menu" title="Kembali ke menu" disabled>■</button></div>
+  </section>
+  <aside>
+    <div class="panel library" id="songLibrary" aria-labelledby="songListTitle"><div class="section-title"><h2 id="songListTitle">Pilih lagu</h2><span id="songCount">1 lagu</span></div><p id="songGuide" class="song-guide" aria-live="polite">Pilih salah satu lagu sebelum mulai bermain.</p><div id="songList" class="songlist"></div><label class="upload" for="file"><span class="plus">＋</span><span><b>Impor lagu</b><small>MP3, WAV, M4A, OGG</small></span></label><input type="file" id="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" multiple hidden><p id="importStatus" class="helper">Pilih file lagu milikmu. Lagu disimpan di browser ini, tidak diunggah ke server. Ketukan, vokal, dan gitar dianalisis di perangkat.</p></div>
+    <div class="panel controls"><div class="section-title"><h2>Kontrol</h2><button class="small-button" id="settingsButton">Atur</button></div><div class="active-device" id="activeDevice">Belum memilih kontrol</div><button class="change-control-button" type="button" id="changeControlMenu"><span aria-hidden="true">⇄</span> Ganti perangkat kontrol</button><div class="control-row"><span class="control-icon">⌨</span><div><b>Keyboard</b><small>A S D F G atau 1–5 · B untuk bonus · W untuk Whammy</small></div></div><div class="control-row"><span class="control-icon">✛</span><div><b>Stik Bluetooth</b><small id="controllerLabel">Hubungkan lewat pengaturan perangkat</small><small id="stickWhammyHint">Whammy: tahan nada panjang, tekan tombol Whammy atau gerakkan analog kanan.</small></div></div><div class="control-row"><span class="control-icon" aria-hidden="true">▯</span><div><b>Layar Sentuh</b><small>Sentuh satu tombol warna atau lingkaran sasaran. Tahan note panjang; tidak ada nada ganda.</small></div></div><div class="control-row"><span class="control-icon">◉</span><div><b>Mode bermain</b><small id="modeLabel">Tekan nada langsung</small></div></div></div>
+    <div class="panel settings hide" id="settings"><div class="section-title"><h2>Pengaturan</h2><button id="settingsClose" class="small-button">Tutup</button></div><label>Mode kontrol<select id="mode"><option value="tap">Tekan nada langsung</option><option value="strum">Fret + strum</option></select></label><label>Volume <span id="volValue">80%</span><input id="volume" type="range" min="0" max="100" value="80"></label><label>Kalibrasi input <span id="offsetValue">0 ms</span><input id="offset" type="range" min="-300" max="300" step="10" value="0"></label><p class="helper">Jika suara dan nada terasa tidak bersamaan, geser kalibrasi hingga keduanya cocok. Nilai positif memajukan waktu input.</p><div class="section-title sub"><h3>Pemetaan stik</h3><button id="resetMap" class="small-button">Reset</button></div><div id="mapping"></div><p class="helper">Petakan Whammy ke tombol bebas. Jika dilewati, analog kanan/R3 yang tidak dipakai tetap bisa digunakan.</p><p id="mappingHelp" class="helper">Pilih tombol untuk memetakan ulang, lalu tekan tombol pada stik.</p></div>
+  </aside>
+</main>
+<footer><span>GUITAR RACING</span><span><span id="footerKeys">Esc untuk jeda · B untuk Overdrive</span> · File lagu tetap di perangkatmu</span></footer>
+</div>
+<dialog id="controlSetup" class="control-setup" aria-labelledby="setupTitle">
+  <div class="setup-shell">
+    <div id="setupChooser">
+      <div class="setup-mark">ϟ</div>
+      <h2 id="setupTitle">Pilih kontrol</h2>
+      <p class="setup-description" id="setupDescription">Mau bermain menggunakan apa?</p>
+      <div class="input-choices">
+        <button id="chooseKeyboard" class="choice-card"><span class="choice-symbol" aria-hidden="true">⌨</span><span><strong>Keyboard</strong><small>A, S, D, F, G atau 1–5</small></span><span class="choice-action" id="keyboardChoiceAction">Pilih</span></button>
+        <button id="chooseTouch" class="choice-card"><span class="choice-symbol phone-symbol" aria-hidden="true"><span></span></span><span><strong>Layar Sentuh</strong><small>HP / tablet · tekan langsung di layar</small></span><span class="choice-action" id="touchChoiceAction">Pilih</span></button><button id="chooseStick" class="choice-card"><span class="choice-symbol" aria-hidden="true">✛</span><span><strong>Stik Bluetooth</strong><small>Atur tombol nada sesuai stikmu</small></span><span class="choice-action" id="stickChoiceAction">Pilih</span></button>
+        <button id="chooseDuo" class="choice-card"><span class="choice-symbol" aria-hidden="true">2P</span><span><strong>2 Pemain · Stik Bluetooth</strong><small>Tandem atau Versus · dua stik, satu layar</small></span><span class="choice-action" id="duoChoiceAction">Pilih</span></button>
+      </div>
+      <button class="setup-text-button hide" id="setupCancel">Kembali ke permainan</button>
+    </div>
+    <div id="setupMapping" class="hide">
+      <div class="setup-head"><button class="setup-text-button" id="setupBack">‹ Kembali</button><span id="setupProgress" class="setup-progress">0/5</span></div>
+      <h2 id="mappingTitle">Atur tombol stik</h2>
+      <div id="setupConnection" class="setup-connection"><span class="connection-light"></span><div><b id="setupConnectionName">Stik belum terdeteksi</b><p id="setupConnectionHint">Hubungkan via Bluetooth di pengaturan perangkat, lalu tekan tombol pada stik.</p></div></div>
+      <label class="setup-mode-label" for="setupMode">Cara bermain</label>
+      <select id="setupMode"><option value="tap">Tekan nada langsung</option><option value="strum">Gitar: fret + strum</option></select>
+      <div id="setupPrompt" class="setup-prompt" aria-live="polite"></div>
+      <div id="setupRows" class="setup-rows"></div>
+      <p id="setupError" class="setup-error" role="status"></p>
+      <div class="setup-actions"><button id="setupSaved" class="secondary hide">Pakai pengaturan tersimpan</button><button id="setupReset" class="secondary">Ulangi</button><button id="setupSkip" class="secondary hide">Lewati bonus</button><button id="setupDone" class="primary" disabled>Simpan &amp; lanjut</button></div>
+    </div>
+  </div>
+</dialog>
+<script src="song-store.js?v=16"></script>
+<script src="rhythm-analysis.js?v=26"></script>
+<script src="duo.js?v=27"></script>
+<script src="game.js?v=27"></script>
+</body></html>
