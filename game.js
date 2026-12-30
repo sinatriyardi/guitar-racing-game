@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const BOOST_COLOR='#53c9ff';
-const colors=['#a9f56e','#ff657f','#ffe16a','#69c1ff','#c6a0ff'], letters=['A','S','D','F','G'], names=['Hijau','Merah','Kuning','Biru','Ungu'];
+const colors=['#a9f56e','#ff657f','#ffe16a','#69c1ff','#c6a0ff'], names=['Hijau','Merah','Kuning','Biru','Ungu'];
 const difficulties={easy:{name:'Mudah',gap:.49,postHoldGap:.085,window:.32,speed:2.32,lanes:3},normal:{name:'Normal',gap:.24,postHoldGap:.080,window:.28,speed:1.95,lanes:5,chords:true,sustainChords:true,chordThreshold:.66,chordSpacing:1.35,accentThreshold:.84,beatFitThreshold:.48,holdChordSpacing:3.3,holdChordMinDuration:.40,holdAccentThreshold:.80,holdBeatFitThreshold:.45},hard:{name:'Sulit',gap:.145,postHoldGap:.065,window:.23,speed:1.60,lanes:5,chords:true,sustainChords:true,chordThreshold:.57,chordSpacing:.65,accentThreshold:.67,beatFitThreshold:.24,holdChordSpacing:2.0,holdChordMinDuration:.38,holdAccentThreshold:.65,holdBeatFitThreshold:.28}};
 // 'speed' above is the travel time at 120 BPM, not a pixel velocity.
 // Freeze one tempo profile per play-through. Notes, sustains, chords, and
@@ -84,7 +84,9 @@ function setQuality(light,persist=true){
 $('qualityMode').onclick=()=>{if(state!=='playing'&&state!=='paused'&&!busy)setQuality(!chosenLightMode);};
 function setTrackTheme(theme,persist=true){if(!Object.hasOwn(trackThemes,theme))return;trackTheme=theme;staticDirty=true;$('trackTheme').value=theme;if(persist)try{localStorage.setItem('pr-track-theme-v18',theme);}catch{}}
 $('trackTheme').onchange=e=>{setTrackTheme(e.target.value);if(state==='playing')e.target.blur();};
-const keyboard=new Set(), touch=new Set(), padHeld=new Set(), activeHolds=new Set();
+const keyboard=new Set(), keyboardPresses=new Map(), touch=new Set(), padHeld=new Set(), activeHolds=new Set();
+let keyboardMap=GuitarKeys.PRESETS.wide.slice(),keyboardDraft=keyboardMap.slice();try{keyboardMap=GuitarKeys.load(localStorage);}catch{}
+let shakeEnabled=true;try{shakeEnabled=localStorage.getItem('gr-overdrive-shake')!=='off';}catch{}
 const touchPointers=new Map(),whammyPointers=new Set();
 const HOLD_GRACE=.15,HOLD_TICK=.10,CHORD_GRACE=.18;let pendingChord=null,resumeHoldAllowance=-Infinity;
 let inputMethod=null, gamepadConnected=false, gamepadName='', setupMethod='choose', setupDraft=Array(9).fill(null), setupMode='tap', setupSlot=0, setupSkipped=new Set(), setupReleaseCode=null, savedStick=null;
@@ -178,7 +180,7 @@ function bindTouchRelease(el){
 }
 function buildPads(){
   clearTouchInputs();const el=$('pads');el.replaceChildren();
-  letters.forEach((letter,i)=>{
+  names.forEach((name,i)=>{
     const pad=document.createElement('button');pad.type='button';pad.className='pad';
     pad.style.setProperty('--c',colors[i]);pad.setAttribute('aria-label','Nada '+names[i]);
     pad.innerHTML='<b>'+laneLabel(i)+'</b>';
@@ -213,7 +215,7 @@ function setTitle(s){
   $('songTitle').textContent=songConfirmed?s.title:'Pilih lagu';
   $('songArtist').textContent=songConfirmed?s.artist+' · '+difficulties[difficulty].name+tempoLabel(s,motion):'Pilih lagu dari daftar untuk memulai';
 }
-function lockSettings(lock){$('boostMode').disabled=lock;$('qualityMode').disabled=lock;$('offset').disabled=lock;$('returnTitle').disabled=lock;$('changeControlMenu').disabled=lock;$('file').disabled=lock;document.querySelectorAll('#difficulty button[data-diff]').forEach(b=>b.disabled=lock);$('mode').disabled=lock||inputMethod==='touch'||inputMethod==='duo';$('controlSelect').disabled=lock;renderSongs();renderMap();}
+function lockSettings(lock){$('keyboardEdit').disabled=lock;$('shakeMode').disabled=lock;$('boostMode').disabled=lock;$('qualityMode').disabled=lock;$('offset').disabled=lock;$('returnTitle').disabled=lock;$('changeControlMenu').disabled=lock;$('file').disabled=lock;document.querySelectorAll('#difficulty button[data-diff]').forEach(b=>b.disabled=lock);$('mode').disabled=lock||inputMethod==='touch'||inputMethod==='duo';$('controlSelect').disabled=lock;renderSongs();renderMap();}
 function baseMultiplier(){return comboMultiplier(combo)}
 function boostActive(t=state==='playing'||state==='paused'?clock():0){return boostUntil>0&&t<boostUntil&&(state==='playing'||state==='paused')}
 function multiplier(t){return baseMultiplier()*(boostActive(t)?2:1)}
@@ -223,7 +225,7 @@ function updateBoost(t=state==='playing'||state==='paused'?clock():0){
   if(boostUntil>0&&!active&&state==='playing')boostUntil=0;
   const v=active?remaining/BOOST_SECONDS:boostCharge/BOOST_TARGET;
   const percent=Math.round(Math.max(0,Math.min(1,v))*100);
-  const key=[percent,active,ready,boostCharge,Math.ceil(remaining),state,baseMultiplier(),autoBoost].join('|');
+  const key=[percent,active,ready,boostCharge,Math.ceil(remaining),state,baseMultiplier(),autoBoost,shakeEnabled].join('|');
   if(key===lastBoostVisual)return;lastBoostVisual=key;
   $('boostFill').style.width=percent+'%';
   $('boostFill').style.background=active?'linear-gradient(90deg,#176de5,#53c9ff,#e1fbff)':ready?'linear-gradient(90deg,#54bc42,#b8ff71,#edffc1)':boostCharge>=14?'linear-gradient(90deg,#ff9d39,#ffe263)':boostCharge>=7?'linear-gradient(90deg,#ff684c,#ffb347)':'linear-gradient(90deg,#e83f48,#ff7962)';
@@ -231,6 +233,7 @@ function updateBoost(t=state==='playing'||state==='paused'?clock():0){
   $('boostConsole').classList.toggle('ready',ready);
   $('boostConsole').classList.toggle('active',active);
   $('game').classList.toggle('boost-active',active);
+  $('game').classList.toggle('boost-shake',active&&state==='playing'&&shakeEnabled);
   $('boostButton').disabled=!ready||state!=='playing';
   const touchBoost=$('touchBoost');touchBoost.disabled=!ready||state!=='playing';touchBoost.classList.toggle('ready',ready);touchBoost.classList.toggle('active',active);
   const label=active?Math.ceil(remaining)+' dtk':boostCharge+'/'+BOOST_TARGET;
@@ -269,7 +272,7 @@ function intro(){
   $('introControl').textContent=inputHint();
 }
 function stopSource(){if(source){try{source.stop()}catch{}source.disconnect();source=null;}}
-function menu(){keyboard.clear();padHeld.clear();clearTouchInputs();resetMotion();session++;stopSource();state='menu';busy=false;applyGameQuality();activeTrack=null;playMotion=null;chart=[];missCursor=0;lastProgress=-1;clearHolds();score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();setTitle(songs[selected]);elapsed=0;pausedAt=0;$('judge').textContent='';$('playingState').textContent=songConfirmed?'SIAP BERMAIN':'PILIH LAGU';$('progress').style.width='0%';$('time').textContent=songConfirmed?'0:00 / '+fmt(songs[selected].duration):'0:00 / —';$('pause').disabled=true;$('pause').textContent='Ⅱ';$('stop').disabled=true;lockSettings(false);intro();}
+function menu(){clearKeyboard();padHeld.clear();clearTouchInputs();resetMotion();session++;stopSource();state='menu';busy=false;applyGameQuality();activeTrack=null;playMotion=null;chart=[];missCursor=0;lastProgress=-1;clearHolds();score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();setTitle(songs[selected]);elapsed=0;pausedAt=0;$('judge').textContent='';$('playingState').textContent=songConfirmed?'SIAP BERMAIN':'PILIH LAGU';$('progress').style.width='0%';$('time').textContent=songConfirmed?'0:00 / '+fmt(songs[selected].duration):'0:00 / —';$('pause').disabled=true;$('pause').textContent='Ⅱ';$('stop').disabled=true;lockSettings(false);intro();}
 async function analyze(buffer){
   const {samples,side}=RhythmAnalysis.toAnalysisAudio(buffer);
   // Worker keeps the menus and game animation responsive while local audio is analyzed.
@@ -297,7 +300,7 @@ async function getTrack(s){if(!s.buffer){const ac=audio();let bytes;
   if(s.blob)bytes=await s.blob.arrayBuffer();else{const res=await fetch(s.url);if(!res.ok)throw Error('Audio latihan tidak dapat dimuat.');bytes=await res.arrayBuffer();}
   s.buffer=await ac.decodeAudioData(bytes);s.duration=s.buffer.duration;}
   if(!s.peaks){const result=await analyze(s.buffer);Object.assign(s,result);}return s;}
-async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||($('controlSetup').open||$('deleteSongDialog').open))return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({autoBoost,song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';},onChangeSong:chooseAnotherSong});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Menganalisis serangan nada, vokal, melodi gitar, tempo, dan sustain pada lagu.</p>');lockSettings(true);
+async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||($('controlSetup').open||$('deleteSongDialog').open))return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({autoBoost,shakeEnabled,song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';},onChangeSong:chooseAnotherSong});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Menganalisis serangan nada, vokal, melodi gitar, tempo, dan sustain pada lagu.</p>');lockSettings(true);
 try{await audio().resume();const track=await getTrack(songs[selected]);if(ticket!==session)return;activeTrack=track;playMotion=tempoProfile(track,difficulty);chart=createChart(track);missCursor=0;lastProgress=-1;clearHolds();if(!chart.length)throw Error('Tidak ada ketukan yang cukup jelas pada audio ini. Coba lagu lain.');score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();$('overlay').classList.add('hide');$('judge').textContent='';pausedAt=-countInSeconds(playMotion,calibration);state='playing';clearTouchInputs();applyGameQuality();$('playingState').textContent='SEDANG BERMAIN';$('pause').disabled=false;$('pause').textContent='Ⅱ';$('stop').disabled=false;setTitle(track);lockSettings(true);schedule(pausedAt);updateBoost();}
 catch(e){if(ticket!==session)return;menu();$('importStatus').textContent='Tidak bisa memulai: '+(e.message||'audio tidak terbaca');}finally{if(ticket===session)busy=false;}}
 // Establish the mapping from the scheduled audio event to monotonic performance time ONCE.
@@ -384,6 +387,7 @@ function fretStrum(){if(state!=='playing')return;const rawTime=clock(),t=aligned
   for(const n of matched)pressPad(n.lane);awardGroup(matched,t,rawTime);
 }
 function finish(){resetMotion();for(const n of [...activeHolds]){if(isHeld(n.lane))finishHold(n);else breakHold(n);}clearHolds();clearTouchInputs();stopSource();state='result';applyGameQuality();pausedAt=activeTrack.duration;boostUntil=0;boostCharge=0;updateBoost();$('playingState').textContent='LAGU SELESAI';$('pause').disabled=true;$('stop').disabled=false;$('progress').style.width='100%';const acc=hits+misses?Math.round(hits/(hits+misses)*100):0;const grade=acc>=95?'S':acc>=85?'A':acc>=70?'B':acc>=50?'C':'D';showOverlay('<div class="eyebrow">HASIL PERMAINAN</div><h2>Grade '+grade+'</h2><div class="summary-grid"><div><b>'+score.toLocaleString('id-ID')+'</b><small>Skor</small></div><div><b>'+acc+'%</b><small>Akurasi</small></div><div><b>'+maxCombo+'</b><small>Combo terbaik</small></div><div><b>'+perfect+'</b><small>Perfect</small></div></div><button class="primary large" id="retry">▶ Main lagi</button><div class="intro-actions session-actions"><button id="resultChangeSong" class="intro-secondary">Ganti lagu</button><button id="leave" class="intro-secondary">Menu</button></div>');$('retry').onclick=()=>{state='menu';playMotion=null;startGame()};$('leave').onclick=menu;$('resultChangeSong').onclick=chooseAnotherSong;lockSettings(false);}
+$('shakeMode').value=shakeEnabled?'on':'off';$('shakeMode').onchange=()=>{shakeEnabled=$('shakeMode').value==='on';try{localStorage.setItem('gr-overdrive-shake',shakeEnabled?'on':'off');}catch{}lastBoostVisual='';updateBoost();};
 $('boostMode').value=autoBoost?'auto':'manual';$('boostMode').onchange=()=>{autoBoost=$('boostMode').value!=='manual';try{localStorage.setItem('gr-boost-mode',autoBoost?'auto':'manual');}catch{}lastBoostVisual='';updateBoost();updateInputUI();};
 $('pause').onclick=togglePause;$('stop').onclick=chooseAnotherSong;$('boostButton').onclick=activateBoost;$('touchBoost').onclick=activateBoost;$('touchBoost').addEventListener('pointerdown',e=>{if(!$('touchBoost').disabled){e.preventDefault();activateBoost();}});$('fullscreen').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen?.();else if($('game').requestFullscreen)$('game').requestFullscreen().catch(()=>{});};
 // The preparation overlay is rebuilt when a song or controller changes;
@@ -422,9 +426,11 @@ function validStickMap(candidate,kind){if(!Array.isArray(candidate)||candidate.l
 function saveMap(){try{localStorage.setItem('pr-map-v1',JSON.stringify(map));if(inputMethod==='stick'&&validStickMap(map,mode)){savedStick={map:map.slice(),mode};localStorage.setItem('pr-stik-v3',JSON.stringify(savedStick));}}catch{}}
 function mapLabel(code){if(!code)return 'Belum diatur';if(code[0]==='b')return 'Tombol '+(+code.slice(1)+1);return 'Sumbu '+(+code.slice(1,-1)+1)+(code.endsWith('+')?' +':' −')}
 function mapShort(code){if(!code)return '—';return code[0]==='b'?'T'+(+code.slice(1)+1):'S'+(+code.slice(1,-1)+1)+(code.endsWith('+')?'+':'−');}
-function laneLabel(i){return inputMethod==='duo'?'':inputMethod==='stick'?mapShort(map[i]):inputMethod==='touch'?'':letters[i];}
-function inputHint(){return inputMethod==='duo'?'2 Pemain · dua stik Bluetooth · Tandem / Versus':inputMethod==='touch'?'Sentuh satu warna · tahan note panjang':inputMethod==='stick'?'Stik Bluetooth · '+names.map((_,i)=>laneLabel(i)).join(' · '):inputMethod==='keyboard'?'Keyboard · A · S · D · F · G':'Pilih kontrol sebelum bermain';}
+function laneLabel(i){return inputMethod==='duo'?'':inputMethod==='stick'?mapShort(map[i]):inputMethod==='touch'?'':keyboardMap[i];}
+function inputHint(){return inputMethod==='duo'?'2 Pemain · dua stik Bluetooth · Tandem / Versus':inputMethod==='touch'?'Sentuh satu warna · tahan note panjang':inputMethod==='stick'?'Stik Bluetooth · '+names.map((_,i)=>laneLabel(i)).join(' · '):inputMethod==='keyboard'?'Keyboard · '+keyboardMap.join(' · '):'Pilih kontrol sebelum bermain';}
 function updateInputUI(){
+  $('keyboardSummary').textContent=keyboardMap.join(' · ')+' · B: bonus · W: Whammy';
+  $('keyboardChoiceSummary').textContent=keyboardMap.join(' · ')+' · atur sendiri';
   $('activeDevice').textContent=inputMethod==='duo'?'Aktif: 2 Pemain · Stik Bluetooth':inputMethod==='touch'?'Aktif: Layar Sentuh':inputMethod==='stick'?'Aktif: Stik Bluetooth':inputMethod==='keyboard'?'Aktif: Keyboard':'Belum memilih kontrol';
   $('controlSelect').textContent='Ganti kontrol';$('controlSelect').title=inputMethod==='touch'?'Ganti kontrol (aktif: Layar Sentuh)':inputMethod==='stick'?'Ganti kontrol (aktif: Stik Bluetooth)':inputMethod==='keyboard'?'Ganti kontrol (aktif: Keyboard)':'Pilih keyboard, stik Bluetooth, atau layar sentuh';
   $('mode').value=mode;$('mode').disabled=inputMethod==='duo'||inputMethod==='touch'||busy||state==='playing'||state==='paused';$('modeLabel').textContent=inputMethod==='duo'?'Tandem / Versus · tekan nada langsung':inputMethod==='touch'?'Nada tunggal · tanpa chord':mode==='tap'?'Tekan nada langsung':'Fret + strum (spasi/tombol strum)';
@@ -459,14 +465,50 @@ function renderConnection(){
   if($('setupConnectionName').textContent!==title)$('setupConnectionName').textContent=title;
   if($('setupConnectionHint').textContent!==hint)$('setupConnectionHint').textContent=hint;
 }
-function showChooser(){setupMethod='choose';$('duoChoiceAction').textContent=inputMethod==='duo'?'Aktif':'Pilih';$('chooseDuo').classList.toggle('current-choice',inputMethod==='duo');$('setupTitle').textContent=inputMethod?'Ganti kontrol':'Pilih kontrol';$('setupDescription').textContent=inputMethod?'Pilih perangkat kontrol untuk permainan berikutnya.':'Mau bermain menggunakan apa?';$('keyboardChoiceAction').textContent=inputMethod==='keyboard'?'Aktif':'Pilih';$('stickChoiceAction').textContent=inputMethod==='stick'?'Aktif':'Pilih';$('touchChoiceAction').textContent=inputMethod==='touch'?'Aktif':'Pilih';$('chooseTouch').classList.toggle('current-choice',inputMethod==='touch');$('chooseKeyboard').classList.toggle('current-choice',inputMethod==='keyboard');$('chooseStick').classList.toggle('current-choice',inputMethod==='stick');$('controlSetup').setAttribute('aria-labelledby','setupTitle');$('setupChooser').classList.remove('hide');$('setupMapping').classList.add('hide');$('setupCancel').classList.toggle('hide',!inputMethod);}
-function openControlSetup(page='choose',kind='tap'){if(splashOpen||state==='playing'||state==='paused'||busy)return;capture=-1;keyboard.clear();clearTouchInputs();padHeld.clear();showChooser();if(!$('controlSetup').open)$('controlSetup').showModal();if(page==='stick')beginSetup(kind);}
-function beginSetup(kind='tap'){setupMethod='mapping';setupMode=kind;setupDraft=Array(9).fill(null);setupSkipped.clear();setupReleaseCode=null;setupSlot=0;$('setupError').textContent='';$('setupMode').value=setupMode;$('controlSetup').setAttribute('aria-labelledby','mappingTitle');$('setupChooser').classList.add('hide');$('setupMapping').classList.remove('hide');renderSetup();renderConnection();}
+function showChooser(){setupMethod='choose';$('setupKeyboard').classList.add('hide');$('duoChoiceAction').textContent=inputMethod==='duo'?'Aktif':'Pilih';$('chooseDuo').classList.toggle('current-choice',inputMethod==='duo');$('setupTitle').textContent=inputMethod?'Ganti kontrol':'Pilih kontrol';$('setupDescription').textContent=inputMethod?'Pilih perangkat kontrol untuk permainan berikutnya.':'Mau bermain menggunakan apa?';$('keyboardChoiceAction').textContent=inputMethod==='keyboard'?'Aktif':'Pilih';$('stickChoiceAction').textContent=inputMethod==='stick'?'Aktif':'Pilih';$('touchChoiceAction').textContent=inputMethod==='touch'?'Aktif':'Pilih';$('chooseTouch').classList.toggle('current-choice',inputMethod==='touch');$('chooseKeyboard').classList.toggle('current-choice',inputMethod==='keyboard');$('chooseStick').classList.toggle('current-choice',inputMethod==='stick');$('controlSetup').setAttribute('aria-labelledby','setupTitle');$('setupChooser').classList.remove('hide');$('setupMapping').classList.add('hide');$('setupCancel').classList.toggle('hide',!inputMethod);}
+function openControlSetup(page='choose',kind='tap'){if(splashOpen||state==='playing'||state==='paused'||busy)return;capture=-1;clearKeyboard();clearTouchInputs();padHeld.clear();showChooser();if(!$('controlSetup').open)$('controlSetup').showModal();if(page==='stick')beginSetup(kind);else if(page==='keyboard')beginKeyboardSetup();}
+function syncKeyboardSetup(){
+  const selects=[...$('keyboardRows').querySelectorAll('select')];
+  selects.forEach((select,i)=>{
+    select.value=keyboardDraft[i];
+    for(const option of select.options)option.disabled=keyboardDraft.some((key,j)=>j!==i&&key===option.value);
+  });
+  $('keyboardDone').disabled=!GuitarKeys.valid(keyboardDraft);
+  for(const button of $('keyboardPresets').querySelectorAll('button[data-key-preset]')){
+    const active=GuitarKeys.PRESETS[button.dataset.keyPreset].every((key,i)=>keyboardDraft[i]===key);
+    button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
+  }
+}
+function beginKeyboardSetup(){
+  setupMethod='keyboard';keyboardDraft=keyboardMap.slice();$('setupChooser').classList.add('hide');$('setupMapping').classList.add('hide');$('setupKeyboard').classList.remove('hide');$('controlSetup').setAttribute('aria-labelledby','keyboardSetupTitle');
+  const rows=$('keyboardRows');rows.replaceChildren();
+  names.forEach((name,i)=>{
+    const label=document.createElement('label');label.className='keyboard-row';label.style.setProperty('--lane-color',colors[i]);
+    const text=document.createElement('span');text.className='row-label';const dot=document.createElement('span');dot.className='lane-dot';text.append(dot,document.createTextNode(name));
+    const select=document.createElement('select');select.setAttribute('aria-label','Tombol '+name);
+    for(const key of GuitarKeys.CHOICES){const option=document.createElement('option');option.value=key;option.textContent=key;select.append(option);}
+    select.onchange=()=>{const key=select.value;if(keyboardDraft.some((value,j)=>j!==i&&value===key)){syncKeyboardSetup();return;}keyboardDraft[i]=key;syncKeyboardSetup();};
+    label.append(text,select);rows.append(label);
+  });
+  $('keyboardSaveStatus').textContent='';syncKeyboardSetup();$('keyboardPresets').querySelector('button').focus();
+}
+$('keyboardBack').onclick=showChooser;
+$('keyboardEdit').onclick=()=>openControlSetup('keyboard');
+$('keyboardPresets').addEventListener('click',e=>{
+  const button=e.target.closest('button[data-key-preset]');if(!button)return;
+  const preset=GuitarKeys.PRESETS[button.dataset.keyPreset];if(preset){keyboardDraft=preset.slice();syncKeyboardSetup();}
+});
+$('keyboardDone').onclick=()=>{
+  if(!GuitarKeys.valid(keyboardDraft))return;
+  keyboardMap=keyboardDraft.slice();try{GuitarKeys.save(localStorage,keyboardMap);}catch{}
+  finishSetup('keyboard');
+};
+function beginSetup(kind='tap'){$('setupKeyboard').classList.add('hide');setupMethod='mapping';setupMode=kind;setupDraft=Array(9).fill(null);setupSkipped.clear();setupReleaseCode=null;setupSlot=0;$('setupError').textContent='';$('setupMode').value=setupMode;$('controlSetup').setAttribute('aria-labelledby','mappingTitle');$('setupChooser').classList.add('hide');$('setupMapping').classList.remove('hide');renderSetup();renderConnection();}
 function acceptSetupInput(code){if(setupMethod!=='mapping'||setupSlot<0||!code)return false;const i=setupSlot;const used=setupDraft.findIndex((x,j)=>j!==i&&x===code);if(used>=0){$('setupError').textContent=mapLabel(code)+' sudah dipakai untuk '+mappingLabels[used]+'. Coba tombol lain.';setupReleaseCode=code;return false;}setupDraft[i]=code;setupSkipped.delete(i);setupReleaseCode=code;$('setupError').textContent='';setupNext();renderSetup();return true;}
-function finishSetup(method){if(method==='stick'){if(!setupReady())return;map=setupDraft.slice();mode=setupMode;}else mode='tap';inputMethod=method;keyboard.clear();clearTouchInputs();padHeld.clear();capture=-1;setupMethod='choose';$('controlSetup').close();saveMap();renderMap();updateInputUI();if(state==='menu')intro();}
+function finishSetup(method){if(method==='stick'){if(!setupReady())return;map=setupDraft.slice();mode=setupMode;}else if(method!=='keyboard'||inputMethod!=='keyboard')mode='tap';inputMethod=method;clearKeyboard();clearTouchInputs();padHeld.clear();capture=-1;setupMethod='choose';$('controlSetup').close();saveMap();renderMap();updateInputUI();if(state==='menu')intro();}
 $('controlSelect').onclick=()=>openControlSetup();$('changeControlMenu').onclick=()=>openControlSetup();
-$('chooseKeyboard').onclick=()=>finishSetup('keyboard');$('chooseTouch').onclick=()=>finishSetup('touch');$('chooseDuo').onclick=()=>finishSetup('duo');$('chooseStick').onclick=()=>beginSetup();$('setupBack').onclick=showChooser;$('setupCancel').onclick=()=>{$('controlSetup').close();setupMethod='choose';};
-$('controlSetup').addEventListener('cancel',e=>{e.preventDefault();if(inputMethod){$('controlSetup').close();setupMethod='choose';}else if(setupMethod==='mapping')showChooser();});
+$('chooseKeyboard').onclick=beginKeyboardSetup;$('chooseTouch').onclick=()=>finishSetup('touch');$('chooseDuo').onclick=()=>finishSetup('duo');$('chooseStick').onclick=()=>beginSetup();$('setupBack').onclick=showChooser;$('setupCancel').onclick=()=>{$('controlSetup').close();setupMethod='choose';};
+$('controlSetup').addEventListener('cancel',e=>{e.preventDefault();if(inputMethod){$('controlSetup').close();setupMethod='choose';}else if(setupMethod==='mapping'||setupMethod==='keyboard')showChooser();});
 $('setupMode').onchange=e=>{const next=e.target.value;setupMode=next;if(next==='tap'){setupDraft[5]=setupDraft[6]=null;setupSkipped.delete(5);setupSkipped.delete(6);}setupNext();$('setupError').textContent='';renderSetup();};
 $('setupReset').onclick=()=>beginSetup(setupMode);
 $('setupSkip').onclick=()=>{if(setupSlot===6||setupSlot===7||setupSlot===8){setupDraft[setupSlot]=null;setupSkipped.add(setupSlot);setupReleaseCode=null;setupNext();$('setupError').textContent='';renderSetup();}};
@@ -528,9 +570,10 @@ function pollGamepad(now){const frequent=inputMethod==='stick'||capture>=0||($('
   }
   prevInput=next;
 }
-function keyLane(e){const key=e.key.toLowerCase();if(letters.map(x=>x.toLowerCase()).includes(key))return letters.map(x=>x.toLowerCase()).indexOf(key);if('12345'.includes(key)&&key.length===1)return +key-1;return -1;}
-window.addEventListener('keydown',e=>{if(splashOpen||$('controlSetup').open||$('deleteSongDialog').open||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='Escape'){e.preventDefault();if(!e.repeat)togglePause();return;}if(inputMethod!=='keyboard')return;if(e.code==='KeyW'&&state==='playing'){e.preventDefault();keyboardWhammy=true;return;}const lane=keyLane(e);if(lane>=0){e.preventDefault();if(!keyboard.has(lane)&&!e.repeat){keyboard.add(lane);pressPad(lane);if(mode==='tap')hit(lane)}}else if(e.key.toLowerCase()==='b'&&state==='playing'){e.preventDefault();if(!e.repeat)activateBoost()}else if(e.code==='Space'&&mode==='strum'&&state==='playing'){e.preventDefault();if(!e.repeat)fretStrum()}});
-window.addEventListener('keyup',e=>{if(e.code==='KeyW')keyboardWhammy=false;const lane=keyLane(e);if(lane>=0)keyboard.delete(lane);});window.addEventListener('blur',()=>{keyboard.clear();clearTouchInputs();keyboardWhammy=false;screenWhammy=false;rightStickAmount=0;if(state==='playing')togglePause()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='playing')togglePause();});
+function keyLane(e){return GuitarKeys.laneForEvent(keyboardMap,e);}
+function clearKeyboard(){keyboard.clear();keyboardPresses.clear();}
+window.addEventListener('keydown',e=>{if(splashOpen||$('controlSetup').open||$('deleteSongDialog').open||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='Escape'){e.preventDefault();if(!e.repeat)togglePause();return;}if(inputMethod!=='keyboard'||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;const key=GuitarKeys.keyForEvent(e);if(key==='W'&&state==='playing'){e.preventDefault();keyboardWhammy=true;return;}const lane=keyLane(e);if(lane>=0){e.preventDefault();if(!e.repeat){const physical=e.code||key;keyboardPresses.set(physical,lane);if(!keyboard.has(lane)){keyboard.add(lane);pressPad(lane);if(mode==='tap')hit(lane)}}}else if(key==='B'&&state==='playing'){e.preventDefault();if(!e.repeat)activateBoost()}else if(e.code==='Space'&&mode==='strum'&&state==='playing'){e.preventDefault();if(!e.repeat)fretStrum()}});
+window.addEventListener('keyup',e=>{const key=GuitarKeys.keyForEvent(e);if(key==='W')keyboardWhammy=false;const physical=e.code||key,lane=keyboardPresses.get(physical);if(lane!==undefined){keyboardPresses.delete(physical);if(!Array.from(keyboardPresses.values()).includes(lane))keyboard.delete(lane);}});window.addEventListener('blur',()=>{clearKeyboard();clearTouchInputs();keyboardWhammy=false;screenWhammy=false;rightStickAmount=0;if(state==='playing')togglePause()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='playing')togglePause();});
 // A compact highway with a continuous responsive width, rather than a
 // broad fan. The top stays comfortably open and the receptor pitch is tighter.
 function roadSize(){return Math.min(cw*(inputMethod==='touch'?.92:.80),cw*.24+250,720)/Math.max(1,cw);}
@@ -817,7 +860,7 @@ function frame(now){
 }
 function showTitleScreen(){
   if(state==='playing'||state==='paused'||busy)return;
-  songConfirmed=false;menu();splashOpen=true;keyboard.clear();clearTouchInputs();padHeld.clear();
+  songConfirmed=false;menu();splashOpen=true;clearKeyboard();clearTouchInputs();padHeld.clear();
   if($('controlSetup').open)$('controlSetup').close();
   $('gameApp').hidden=true;$('titleScreen').hidden=false;document.body.classList.add('title-open');
   window.scrollTo(0,0);$('titleStart').focus({preventScroll:true});

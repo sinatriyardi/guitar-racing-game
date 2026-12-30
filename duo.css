@@ -47,3 +47,7 @@
 
 /* Keep 16× and the shorter manual/automatic boost label inside the deck. */
 .duo-mult{white-space:nowrap;min-width:2.3ch;flex-shrink:0}
+
+/* The two highways shake independently, only during that player's boost. */
+.duo-board.boost-shake .duo-highway canvas{animation:gr-overdrive-tremor .94s ease-in-out infinite;will-change:transform}
+@media(prefers-reduced-motion:reduce){.duo-board.boost-shake .duo-highway canvas{animation:none;will-change:auto}}
