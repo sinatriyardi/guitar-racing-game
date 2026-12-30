@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="id">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b101c"><title>GUITAR RACING</title><meta name="description" content="Game musik dengan lima jalur, lagu lokal, dan kontrol gamepad dan layar sentuh."><link rel="stylesheet" href="style.css?v=28"><link rel="stylesheet" href="duo.css?v=28"><link rel="icon" type="image/webp" href="guitar-logo.webp"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b101c"><title>GUITAR RACING</title><meta name="description" content="Game musik dengan lima jalur, lagu lokal, dan kontrol gamepad dan layar sentuh."><link rel="stylesheet" href="style.css?v=28"><link rel="stylesheet" href="duo.css?v=28"><link rel="stylesheet" href="visits.css?v=29"><link rel="icon" type="image/webp" href="guitar-logo.webp"></head>
 <body class="title-open">
 <section id="titleScreen" class="title-screen" aria-labelledby="gameName">
   <div class="title-shade"></div>
@@ -9,6 +9,7 @@
     <div class="title-brandplate"><h1 id="gameName"><span>GUITAR</span> <strong>RACING</strong></h1><p class="title-credit">by <b>Dian Inter</b></p></div>
     <button class="title-start" type="button" id="titleStart" autofocus><span class="start-triangle" aria-hidden="true"></span> START</button>
     <p class="title-controls">Keyboard <span> / </span> Stik Bluetooth <span> / </span> Layar Sentuh</p>
+    <div class="visit-counter title-visit" title="Jumlah pembukaan halaman sejak penghitung diaktifkan"><span aria-hidden="true" class="visit-eye">◉</span><span>Total kunjungan</span><strong data-visit-count aria-live="polite">…</strong></div>
   </div>
 </section>
 <div class="app" id="gameApp" hidden>
@@ -34,7 +35,7 @@
     <div class="panel settings hide" id="settings"><div class="section-title"><h2>Pengaturan</h2><button id="settingsClose" class="small-button">Tutup</button></div><label>Mode kontrol<select id="mode"><option value="tap">Tekan nada langsung</option><option value="strum">Fret + strum</option></select></label><label>Volume <span id="volValue">80%</span><input id="volume" type="range" min="0" max="100" value="80"></label><label>Kalibrasi input <span id="offsetValue">0 ms</span><input id="offset" type="range" min="-300" max="300" step="10" value="0"></label><p class="helper">Jika suara dan nada terasa tidak bersamaan, geser kalibrasi hingga keduanya cocok. Nilai positif memajukan waktu input.</p><div class="section-title sub"><h3>Pemetaan stik</h3><button id="resetMap" class="small-button">Reset</button></div><div id="mapping"></div><p class="helper">Petakan Whammy ke tombol bebas. Jika dilewati, analog kanan/R3 yang tidak dipakai tetap bisa digunakan.</p><p id="mappingHelp" class="helper">Pilih tombol untuk memetakan ulang, lalu tekan tombol pada stik.</p></div>
   </aside>
 </main>
-<footer><span>GUITAR RACING</span><span><span id="footerKeys">Esc untuk jeda · B untuk Overdrive</span> · File lagu tetap di perangkatmu</span></footer>
+<footer><span>GUITAR RACING <span class="visit-counter footer-visit"><span aria-hidden="true" class="visit-eye">◉</span> Total kunjungan <strong data-visit-count aria-live="polite">…</strong></span></span><span><span id="footerKeys">Esc untuk jeda · B untuk Overdrive</span> · File lagu tetap di perangkatmu</span></footer>
 </div>
 <dialog id="controlSetup" class="control-setup" aria-labelledby="setupTitle">
   <div class="setup-shell">
@@ -67,4 +68,5 @@
 <script src="rhythm-analysis.js?v=26"></script>
 <script src="duo.js?v=28"></script>
 <script src="game.js?v=28"></script>
+<script src="visits.js?v=29" defer></script>
 </body></html>
