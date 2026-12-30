@@ -125,6 +125,40 @@ function rhythmicOnsets(flux){
   }
   return {novelty,onsets};
 }
+// A 5 ms, full-signal envelope localizes attacks that the centered
+// 85 ms spectral window can see prematurely. Keep a second, fast high-band
+// envelope so separate strums and consonants are visible even over bass.
+function shortAttacks(samples,side){
+  const step=RATE/200,dt=step/RATE,n=Math.ceil(samples.length/step);
+  const energy=new Float32Array(n),bright=new Float32Array(n);
+  let prev=0,prevSide=0;
+  for(let f=0;f<n;f++){
+    let e=0,b=0;
+    const end=Math.min(samples.length,(f+1)*step);
+    for(let i=f*step;i<end;i++){
+      const x=samples[i],y=side?side[i]:0,dx=x-prev,dy=y-prevSide;
+      e+=x*x+y*y;b+=dx*dx+dy*dy;prev=x;prevSide=y;
+    }
+    energy[f]=Math.sqrt(e/step);bright[f]=Math.sqrt(b/step);
+  }
+  const out=[];
+  for(let f=3;f<n-4;f++){
+    const pre=avg(energy,f-4,f),post=avg(energy,f,f+4);
+    const bpre=avg(bright,f-4,f),bpost=avg(bright,f,f+4);
+    const r=(post-pre)/Math.max(post,pre,.0009);
+    const high=(bpost-bpre)/Math.max(bpost,bpre,.00055);
+    if(post<.0012||r<.21&&high<.35)continue;
+    // Compare consecutive frames rather than the strongest point of a
+    // broad rise. Prefer the actual rise on the left of a strong peak.
+    const score=Math.max(0,r)*.72+Math.max(0,high)*.28;
+    if(score<.225)continue;
+    const t=(f+2)*dt;
+    const old=out[out.length-1];
+    if(old&&t-old.t<.036){if(score>old.strength+.08)out[out.length-1]={t,strength:score,f};}
+    else out.push({t,strength:score,f});
+  }
+  return out;
+}
 function nearbyOnset(onsets,t,radius){
   let lo=0,hi=onsets.length;
   while(lo<hi){const mid=(lo+hi)>>>1;if(onsets[mid].t<t-radius)lo=mid+1;else hi=mid;}
@@ -151,14 +185,42 @@ function refineRhythm(events,onsets,voice,guitar){
     e.t=Math.max(.025,e.t+correction*(vocal?.65:.85));e.frame=Math.max(0,Math.round(e.t/HOP));
   }
 }
+// Seek a real acoustic attack close to the pitch candidate, with evidence
+// of the lead arriving. Do not snap a lyric to an unrelated drum hit.
+function refineAttackTiming(events,fast,voice,guitar){
+  for(const e of events){
+    const vocal=e.source==='vocal',track=vocal?voice:guitar;
+    const r=vocal?.046:.058,origin=e.t;
+    let best=null,bestScore=-Infinity,lo=0,hi=fast.length;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(fast[mid].t<origin-r)lo=mid+1;else hi=mid;}
+    for(let i=lo;i<fast.length&&fast[i].t<=origin+r;i++){
+      const o=fast[i];
+      const f=Math.round(o.t/HOP);
+      const before=avg(track.energy,f-5,f-2),after=avg(track.energy,f+1,f+5);
+      const leadRise=(after-before)/Math.max(after,before,.000065);
+      const pitchBefore=stablePitch(track.pitch,Math.max(0,f-6),4,3);
+      const pitchAfter=stablePitch(track.pitch,Math.max(0,f+2),6,4);
+      const pitchConfirm=pitchAfter>=0&&Math.abs(pitchAfter-e.pitch)<1.8;
+      const pitchStep=pitchBefore<0||Math.abs(pitchBefore-e.pitch)>1.35;
+      if(!pitchConfirm||leadRise<.12&&!pitchStep&&!e.energyAttack)continue;
+      const score=o.strength*.60+Math.max(0,leadRise)*.30+(pitchStep?.15:0)-Math.abs(o.t-origin)*3.2;
+      if(score>bestScore){bestScore=score;best=o;}
+    }
+    if(best&&bestScore>.25){
+      // For gentle vocal attacks, don't erase expressive timing. For sharp
+      // picked notes the short-window edge is the better timestamp.
+      e.t=Math.max(.025,origin+(best.t-origin)*(vocal?.72:.92));e.frame=Math.round(e.t/HOP);
+    }
+  }
+}
 // Restore fast guitar articulations missed by the note-stability pass only
 // if the rhythmic transient has evidence of a fresh pitched attack.
-function extraGuitarAttacks(events,onsets,track,pitch,mask,floor){
+function extraGuitarAttacks(events,onsets,track,pitch,mask,floors){
   const result=[],known=events.slice().sort((a,b)=>a.t-b.t);let cursor=0;
   for(const o of onsets){
     while(cursor<known.length&&known[cursor].t<o.t-.095)cursor++;
     if(o.strength<1.30||known[cursor]&&Math.abs(known[cursor].t-o.t)<.095||avg(mask,o.f-3,o.f+7)>.45)continue;
-    const f=o.f,p=stablePitch(pitch,Math.max(0,f+1),6,4);
+    const f=o.f,floor=floors[f],p=stablePitch(pitch,Math.max(0,f+1),6,4);
     if(p<0)continue;
     const pre=avg(track.energy,f-6,f-1),post=avg(track.energy,f+1,f+6),last=stablePitch(pitch,Math.max(0,f-8),5,3);
     const newPitch=last>=0&&Math.abs(p-last)>2;
@@ -181,7 +243,7 @@ function quadraticBin(mag,k){
   const a=Math.log(mag[k-1]+1e-10),b=Math.log(mag[k]+1e-10),c=Math.log(mag[k+1]+1e-10),d=a-2*b+c;
   return k+(d?clamp(.5*(a-c)/d,-.5,.5):0);
 }
-function harmonicCandidate(k,mag,centerMag,total){
+function harmonicCandidate(k,mag,centerMag,total,background){
   const bin=quadraticBin(mag,k),hz=bin*RATE/N,midi=69+12*Math.log2(hz/440);
   let sum=0,central=0,higher=0,upperCentral=0,partials=0,hsq=0,lower=0,upper=0;
   const weights=[1,.72,.51,.39,.30,.23];
@@ -205,7 +267,8 @@ function harmonicCandidate(k,mag,centerMag,total){
   const harmonicSupport=.55+.45*Math.min(1,partials/3);
   const voiceScore=central*register*harmonicSupport*(.65+.60*formant)*(.60+.40*ratio);
   const guitarScore=sum*guitarRegister*(.84+.16*Math.min(1,partials/3));
-  return {midi,hz,base,sum,central,ratio,harmonicity,formant,partials,
+  const attack=clamp((base-(background[k]||0))/Math.max(base,.000045),0,1);
+  return {midi,hz,base,sum,central,ratio,harmonicity,formant,partials,attack,
     voiceScore,guitarScore,voiceShape:Math.log((cUpper+1e-7)/(cLower+1e-7)),guitarShape:Math.log((upper+1e-7)/(lower+1e-7))};
 }
 function chooseLead(candidates,kind,previous){
@@ -213,14 +276,19 @@ function chooseLead(candidates,kind,previous){
   const voice=kind==='voice',key=voice?'voiceScore':'guitarScore';
   for(const c of candidates){
     if(voice&&(c.hz<82||c.hz>1000||c.partials<1))continue;
-    let value=c[key];
+    let value=c[key]*(1+(voice?0:.24)*c.attack);
     // Continuity is a small tie-breaker, not a rule that blocks an actual new pitch.
     if(previous>=0){const difference=Math.abs(c.midi-previous);value*=1+.18*Math.exp(-difference*difference/3.5);}
     // Avoid selecting a loud overtone when its fundamental has strong harmonic support.
     for(const low of candidates){
       if(low===c||low.hz>=c.hz||low[key]<c[key]*.58||low.partials<2)continue;
       const ratio=c.hz/low.hz,rounded=Math.round(ratio);
-      if(rounded>=2&&rounded<=4&&Math.abs(ratio-rounded)<.038*rounded){value*=.71;break;}
+      if(rounded>=2&&rounded<=4&&Math.abs(ratio-rounded)<.038*rounded){
+        // A fresh fundamental above a weak, already-sounding bass is
+        // not automatically that bass's overtone.
+        if(!voice&&(c.base>low.base*2.0||c.base>low.base*1.45&&c.attack>low.attack+.22))continue;
+        value*=.71;break;
+      }
     }
     if(value>score){score=value;best=c;}
   }
@@ -232,12 +300,27 @@ function writeTrack(track,f,c,voice){
   track.quality[f]=c.harmonicity;track.center[f]=c.ratio;
   track.body[f]=c.formant;track.harmonics[f]=c.partials;track.shape[f]=voice?c.voiceShape:c.guitarShape;
 }
+function frameFloors(rms,globalPeak){
+  const size=200,count=Math.ceil(rms.length/size),levels=new Float32Array(count);
+  for(let i=0;i<count;i++){
+    let e=0;for(let j=i*size;j<Math.min(rms.length,(i+1)*size);j++)e=Math.max(e,rms[j]);
+    levels[i]=e;
+  }
+  const out=new Float32Array(rms.length);let maxLevel=1e-8;for(const level of levels)maxLevel=Math.max(maxLevel,level);
+  for(let f=0;f<rms.length;f++){
+    const i=Math.floor(f/size),u=f/size-i;
+    const a=levels[i],b=levels[Math.min(count-1,i+1)]||a;
+    const relative=(a*(1-u)+b*u)/maxLevel;
+    out[f]=Math.max(.000065,globalPeak*.018*clamp(Math.sqrt(relative),.16,1));
+  }
+  return out;
+}
 function smoothPitch(track,quiet){
   const result=new Float32Array(track.pitch.length).fill(-1);
   for(let i=0;i<result.length;i++){
     let n=0;const values=[];
     for(let j=Math.max(0,i-2);j<=Math.min(result.length-1,i+2);j++){
-      if(track.pitch[j]>=0&&track.energy[j]>=quiet&&track.quality[j]>.22){values.push(track.pitch[j]);n++;}
+      if(track.pitch[j]>=0&&track.energy[j]>=quiet[j]&&track.quality[j]>.22){values.push(track.pitch[j]);n++;}
     }
     if(n>=3)result[i]=median(values);
   }
@@ -250,8 +333,8 @@ function avg(array,a,b){
 function vocalRegions(voice,guitar,vpitch,quiet,stereo){
   const n=vpitch.length,evidence=new Float32Array(n),mask=new Uint8Array(n);
   for(let f=0;f<n;f++){
-    if(vpitch[f]<0||voice.energy[f]<quiet)continue;
-    const dominance=voice.energy[f]/Math.max(guitar.energy[f],quiet);
+    const floor=quiet[f];if(vpitch[f]<0||voice.energy[f]<floor)continue;
+    const dominance=voice.energy[f]/Math.max(guitar.energy[f],floor);
     const centered=stereo?clamp((voice.center[f]-.58)/.37,0,1):.68;
     const support=clamp((voice.harmonics[f]-.5)/3,0,1);
     const body=clamp((voice.body[f]-.16)/.38,0,1);
@@ -323,22 +406,22 @@ function melodyEvents(track,pitch,quiet,kind){
   const n=pitch.length,events=[],voice=kind==='vocal';
   let lastPitch=-1,lastEvent=-1000,empty=20;
   for(let f=0;f<n-4;f++){
-    const p=stablePitch(pitch,f,voice?8:6,voice?5:4);
-    if(p<0||track.energy[f]<quiet*.68){empty++;if(empty>=9)lastPitch=-1;continue;}
+    const p=stablePitch(pitch,f,voice?8:6,voice?5:4),floor=quiet[f];
+    if(p<0||track.energy[f]<floor*.68){empty++;if(empty>=9)lastPitch=-1;continue;}
     const current=avg(track.energy,f,f+4),pre=avg(track.energy,f-9,f-3),recent=avg(track.energy,f-4,f),later=avg(track.energy,f+4,f+9);
     const gap=f-lastEvent;
     const start=lastPitch<0||empty>=7;
     // Ignore vibrato and slides shorter than the stability window; a held note is
     // re-articulated only with a real amplitude onset or pronounced syllable change.
     const change=lastPitch>=0&&Math.abs(p-lastPitch)>1.04&&gap>=10;
-    const energyAttack=current>Math.max(pre*1.34,recent*1.14,quiet*1.5)&&later>=current*.72;
+    const energyAttack=current>Math.max(pre*1.34,recent*1.14,floor*1.5)&&later>=current*.72;
     const speechShape=Math.abs(avg(track.shape,f,f+4)-avg(track.shape,f-7,f-2));
     const vowelChange=voice&&speechShape>.48&&current>=pre*.94&&recent<current*1.07&&gap>=15;
     const reattack=gap>=(voice?12:10)&&(energyAttack||vowelChange);
     if((start||change||reattack)&&gap>=8){
       const frame=start||energyAttack?findAttackFrame(track,f,kind):f;
-      const attackStrength=Math.max(.12,current/Math.max(quiet,.00001));
-      const prominence=clamp((current-pre)/Math.max(current,quiet),0,1);
+      const attackStrength=Math.max(.12,current/Math.max(floor,.00001));
+      const prominence=clamp((current-pre)/Math.max(current,floor),0,1);
       const strength=.50+.32*Math.log1p(Math.min(24,attackStrength))+.45*prominence+(change ? .18 : 0)+(voice ? .24 : 0);
       const event={t:Math.max(.035,frame*HOP+(start||energyAttack ? .014 : 0)),frame,pitch:p,
         strength,source:kind,duration:0,brightness:440*2**((p-69)/12),quality:track.quality[f],reason:start?'start':change?'pitch':'reattack',energyAttack,prominence,vowelChange,speechShape,silenceFrames:empty};
@@ -357,7 +440,7 @@ const BANK_SIZE=6;
 function makePitchBank(frames){
   const length=frames*BANK_SIZE;
   return {pitch:new Float32Array(length).fill(-1),energy:new Float32Array(length),
-    central:new Float32Array(length),quality:new Float32Array(length)};
+    central:new Float32Array(length),quality:new Float32Array(length),fundamental:new Float32Array(length)};
 }
 function storePitchBank(bank,frame,vocal,instrument,candidates){
   let slot=0;const base=frame*BANK_SIZE;
@@ -365,7 +448,7 @@ function storePitchBank(bank,frame,vocal,instrument,candidates){
     if(!c||slot>=BANK_SIZE||c.harmonicity<.15)return;
     for(let j=0;j<slot;j++)if(Math.abs(bank.pitch[base+j]-c.midi)<.28)return;
     const k=base+slot++;
-    bank.pitch[k]=c.midi;bank.energy[k]=c.sum;bank.central[k]=c.central;bank.quality[k]=c.harmonicity;
+    bank.pitch[k]=c.midi;bank.energy[k]=c.sum;bank.central[k]=c.central;bank.quality[k]=c.harmonicity;bank.fundamental[k]=c.base;
   }
   add(vocal);add(instrument);
   for(const c of candidates){add(c);if(slot===BANK_SIZE)break;}
@@ -384,6 +467,37 @@ function findSustainPartial(bank,frame,target,voice,stereo,radius,out){
   out.energy=best<0?0:(voice?bank.central[best]:bank.energy[best]);
   out.pitch=best<0?-1:bank.pitch[best];out.quality=best<0?0:bank.quality[best];
   return best>=0;
+}
+function pitchEvidence(bank,frame,pitch){
+  const start=frame*BANK_SIZE;let energy=0;
+  for(let i=start;i<start+BANK_SIZE;i++){
+    if(Math.abs(bank.pitch[i]-pitch)<.90)energy=Math.max(energy,bank.fundamental[i]);
+  }
+  return energy;
+}
+function freshUpperLead(event,bank,frames){
+  if(event.source!=='instrument'||event.pitch>70)return;
+  const f=event.frame,old=[],now=[];
+  for(let j=Math.max(0,f-15);j<Math.max(0,f-5);j++)old.push(pitchEvidence(bank,j,event.pitch));
+  for(let j=f+2;j<Math.min(frames,f+10);j++)now.push(pitchEvidence(bank,j,event.pitch));
+  const base=median(now),prior=median(old);
+  // Don't alter a genuinely picked fundamental. Only re-evaluate a
+  // low pitch whose fundamental was already present before this attack.
+  if(base<=0||old.length<5||prior<base*.72)return;
+  const center=Math.min(frames-1,f+5),start=center*BANK_SIZE,targets=[];
+  for(let k=start;k<start+BANK_SIZE;k++){
+    const pitch=bank.pitch[k],d=pitch-event.pitch;
+    if(d>=7&&d<=19&&bank.fundamental[k]>base*1.4)targets.push(pitch);
+  }
+  let best=null,strength=0;
+  for(const pitch of targets){
+    const before=[],after=[];
+    for(let j=Math.max(0,f-15);j<Math.max(0,f-5);j++)before.push(pitchEvidence(bank,j,pitch));
+    for(let j=f+2;j<Math.min(frames,f+10);j++)after.push(pitchEvidence(bank,j,pitch));
+    const a=median(after),b=median(before);
+    if(a>=base*1.6&&b<a*.35&&a-b>strength){strength=a-b;best=pitch;}
+  }
+  if(best!==null){event.pitch=best;event.brightness=440*2**((best-69)/12);event.energyAttack=true;event.prominence=Math.max(.35,event.prominence);}
 }
 function measureSustain(event,bank,mask,frames,floor,duration,stereo){
   const voice=event.source==='vocal',radius=voice?1.95:1.8;
@@ -457,7 +571,7 @@ function isIndependentArticulation(previous,event,bank,mask,stereo,floor){
 }
 function analyzeSamples(samples,duration=samples.length/RATE,side=null){
   const frames=Math.ceil(samples.length/H),r=new Float64Array(N),im=new Float64Array(N),sr=new Float64Array(N),si=new Float64Array(N),pre=fftSetup();
-  const mag=new Float32Array(N/2),centerMag=new Float32Array(N/2),prior=new Float32Array(N/2),flux=new Float32Array(frames),rms=new Float32Array(frames);
+  const mag=new Float32Array(N/2),centerMag=new Float32Array(N/2),background=new Float32Array(N/2),prior=new Float32Array(N/2),flux=new Float32Array(frames),rms=new Float32Array(frames);
   const stereo=side instanceof Float32Array&&side.length===samples.length;
   const voice=makeTrack(frames),guitar=makeTrack(frames),bank=makePitchBank(frames);
   let previousRms=0,previousVoice=-1,previousGuitar=-1,maximum=0,sideEnergy=0,midEnergy=0;
@@ -477,18 +591,19 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
     for(let j=0;j<H;j++){const a=samples[center+j]||0,b=stereo?(side[center+j]||0):0;energy+=a*a+b*b;}
     rms[f]=Math.sqrt(energy/H);flux[f]=.24*lowFlux/10+.51*midFlux/98+.25*highFlux/(N/2-110)+Math.max(0,rms[f]-previousRms)*.72;previousRms=rms[f];
     const totalMag=Math.sqrt(total);
-    if(rms[f]<.0007||totalMag<.00016){previousVoice=previousGuitar=-1;continue;}
+    if(rms[f]<.0007||totalMag<.00010){previousVoice=previousGuitar=-1;for(let k=2;k<mag.length;k++)background[k]*=.87;continue;}
     maximum=Math.max(maximum,totalMag);
     const candidates=[];
     // A candidate comes from a real pitched peak and its own harmonics, not a drum transient.
     const minK=Math.ceil(80*N/RATE),maxK=Math.floor(1450*N/RATE);
     for(let k=minK;k<=maxK;k++){
       if(mag[k]<mag[k-1]||mag[k]<mag[k+1]||mag[k]<totalMag*.075||mag[k]<.000045)continue;
-      candidates.push(harmonicCandidate(k,mag,centerMag,totalMag));
+      candidates.push(harmonicCandidate(k,mag,centerMag,totalMag,background));
     }
     // Limit the harmonic comparison work on very noisy passages.
     candidates.sort((a,b)=>b.guitarScore-a.guitarScore);if(candidates.length>20)candidates.length=20;
     const v=chooseLead(candidates,'voice',previousVoice),g=chooseLead(candidates,'guitar',previousGuitar);
+    for(let k=2;k<mag.length;k++)background[k]=background[k]*.87+mag[k]*.13;
     writeTrack(voice,f,v,true);writeTrack(guitar,f,g,false);storePitchBank(bank,f,v,g,candidates);
     previousVoice=v&&v.harmonicity>.28?v.midi:-1;previousGuitar=g&&g.harmonicity>.25?g.midi:-1;
     if(g){
@@ -503,11 +618,11 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
       if(second){guitar.second[f]=second.midi;guitar.secondEnergy[f]=second.sum;}
     }
   }
-  const floor=Math.max(.00012,maximum*.018),vp=smoothPitch(voice,floor),gp=smoothPitch(guitar,floor);
+  const floor=Math.max(.000065,maximum*.018),floors=frameFloors(rms,maximum),vp=smoothPitch(voice,floors),gp=smoothPitch(guitar,floors);
   // Dual-mono should not receive a false stereo advantage.
   const hasStereoSeparation=stereo&&sideEnergy>midEnergy*.002;
-  const mask=vocalRegions(voice,guitar,vp,floor,hasStereoSeparation);
-  const vocal=melodyEvents(voice,articulationPitch(vp,10),floor,'vocal'),instrument=melodyEvents(guitar,articulationPitch(gp,7),floor,'instrument');
+  const mask=vocalRegions(voice,guitar,vp,floors,hasStereoSeparation);
+  const vocal=melodyEvents(voice,articulationPitch(vp,10),floors,'vocal'),instrument=melodyEvents(guitar,articulationPitch(gp,7),floors,'instrument');
   const merged=[];
   function voiceNear(f){
     if(avg(mask,f-4,f+8)<.42)return false;
@@ -515,20 +630,35 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
     // Demand actual centered harmonic energy around this articulation. A
     // panned guitar pick just after a lyric must not inherit the previous mask.
     const central=avg(voice.center,f+1,f+9),v=avg(voice.energy,f+1,f+9),g=avg(guitar.energy,f+1,f+9);
-    return central>=.58&&v>=Math.max(floor,g*.30);
+    return central>=.58&&v>=Math.max(floors[Math.min(frames-1,Math.max(0,f))],g*.30);
   }
-  for(const e of vocal)if(voiceNear(e.frame))merged.push(e);
-  for(const e of instrument)if(!voiceNear(e.frame))merged.push(e);
+  for(const e of vocal){
+    // Detect the beginning of a phrase even when the vocal mask becomes
+    // confident a few frames after its first syllable.
+    if(voiceNear(e.frame)||voiceNear(e.frame+5)&&e.pitch>=46&&e.pitch<=84)merged.push(e);
+  }
+  const acceptedVocal=merged.slice();let vocalCursor=0;
+  for(const e of instrument){
+    while(vocalCursor<acceptedVocal.length&&acceptedVocal[vocalCursor].t<e.t-.11)vocalCursor++;
+    const matchingVocal=acceptedVocal[vocalCursor]&&Math.abs(acceptedVocal[vocalCursor].t-e.t)<=.11;
+    if(!matchingVocal){
+      const vocalPitch=stablePitch(vp,Math.max(0,e.frame+2),8,5);
+      if(!voiceNear(e.frame)||e.reason!=='reattack'&&vocalPitch>=46&&Math.abs(vocalPitch-e.pitch)<1.35)merged.push(e);
+    }
+  }
   // If source classification is uncertain we still follow discernible pitch.
   if(!merged.length)for(const e of instrument)merged.push(e);
   const rhythm=rhythmicOnsets(flux);
   refineRhythm(merged,rhythm.onsets,voice,guitar);
-  for(const event of extraGuitarAttacks(merged,rhythm.onsets,guitar,gp,mask,floor))merged.push(event);
+  for(const event of extraGuitarAttacks(merged,rhythm.onsets,guitar,gp,mask,floors))merged.push(event);
+  refineAttackTiming(merged,shortAttacks(samples,stereo?side:null),voice,guitar);
+  for(const e of merged)freshUpperLead(e,bank,frames);
   merged.sort((a,b)=>a.t-b.t||(a.source==='vocal'?-1:1));
   const edges=[];
   for(const e of merged){
     if(e.t>=duration-.05)continue;
     const prior=edges[edges.length-1];
+    if(prior&&e.t-prior.t<.12&&e.source===prior.source&&Math.abs(e.pitch-prior.pitch)<.85&&!e.energyAttack&&!e.vowelChange)continue;
     if(prior&&e.t-prior.t<.085){
       if(e.source==='vocal'&&prior.source!=='vocal')edges[edges.length-1]=e;
       continue;
@@ -538,13 +668,26 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
   // Measure the acoustic tail FIRST, then remove spurious edges inside a
   // continuing pitch. Preserve real lyric/pluck changes and avoid overlapping notes.
   for(const e of edges){
-    const measured=measureSustain(e,bank,mask,frames,floor,duration,hasStereoSeparation);
+    const measured=measureSustain(e,bank,mask,frames,floors[Math.min(frames-1,e.frame)]||floor,duration,hasStereoSeparation);
     e.acousticEnd=measured.end;e.continuity=measured.coverage;
   }
   const filtered=[];
   for(const e of edges){
     const previous=filtered[filtered.length-1];
-    if(previous&&!isIndependentArticulation(previous,e,bank,mask,hasStereoSeparation,floor))continue;
+    if(previous&&e.reason==='pitch'&&!e.energyAttack&&e.prominence<.16){
+      const probe={energy:0},voiceLead=e.source==='vocal',old=[],recent=[];
+      for(let j=Math.max(0,e.frame-19);j<Math.max(0,e.frame-5);j++){
+        findSustainPartial(bank,j,e.pitch,voiceLead,hasStereoSeparation,.85,probe);old.push(probe.energy);
+      }
+      for(let j=e.frame+3;j<Math.min(frames,e.frame+14);j++){
+        findSustainPartial(bank,j,e.pitch,voiceLead,hasStereoSeparation,.85,probe);recent.push(probe.energy);
+      }
+      // A returning accompaniment pitch was already present before the
+      // foreground note ended; do not create a new note at the release.
+      const prior=median(old),now=median(recent);
+      if(old.length>=8&&now>0&&prior>=now*.72&&prior>=floors[Math.min(frames-1,e.frame)]&&(!voiceLead||e.pitch<49))continue;
+    }
+    if(previous&&!isIndependentArticulation(previous,e,bank,mask,hasStereoSeparation,floors[Math.min(frames-1,e.frame)]||floor))continue;
     filtered.push(e);
   }
   for(let i=0;i<filtered.length;i++){
@@ -584,12 +727,26 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
   // The beat grid still follows the overall rhythmic clock; the actual notes
   // retain measured vocal/guitar timings instead of being snapped to a grid.
   const tempo=estimateTempo(rhythm.novelty,filtered,rhythm.onsets),scroll=scrollTempo(tempo,rhythm.novelty,filtered,rhythm.onsets),counts={vocal:0,instrument:0};
+  const localTempos=[];
+  if(duration>=12){
+    let p0=0,p1=0,o0=0,o1=0;
+    for(let center=5;center<duration+1;center+=6){
+      const a=Math.max(0,center-5),b=Math.min(duration,center+5);
+      while(p0<filtered.length&&filtered[p0].t<a)p0++;p1=Math.max(p1,p0);while(p1<filtered.length&&filtered[p1].t<b)p1++;
+      while(o0<rhythm.onsets.length&&rhythm.onsets[o0].t<a)o0++;o1=Math.max(o1,o0);while(o1<rhythm.onsets.length&&rhythm.onsets[o1].t<b)o1++;
+      const local=estimateTempo(rhythm.novelty.subarray(Math.floor(a/HOP),Math.ceil(b/HOP)),filtered.slice(p0,p1),rhythm.onsets.slice(o0,o1),50,200);
+      if(local.beat&&local.confidence>=.24)localTempos.push({center,...local});
+    }
+  }
+  let section=0;
   for(const e of filtered){
     counts[e.source]++;
     const o=nearbyOnset(rhythm.onsets,e.t,.065);
     e.accent=Math.max(e.accent||0,o?clamp(o.strength/3.25,0,1):0);
-    if(tempo.beat&&tempo.confidence>.18){
-      const step=tempo.beat/2,offset=e.t-tempo.phase;
+    while(section+1<localTempos.length&&Math.abs(localTempos[section+1].center-e.t)<Math.abs(localTempos[section].center-e.t))section++;
+    const local=localTempos[section],grid=local&&Math.abs(local.center-e.t)<=6?local:tempo;
+    if(grid.beat&&grid.confidence>.18){
+      const step=grid.beat/2,offset=e.t-grid.phase;
       const distance=Math.abs(offset-Math.round(offset/step)*step);
       // Accent selection uses beat phase as support; do not move swung or
       // syncopated notes, and never invent weak attacks.
@@ -598,12 +755,27 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
   }
   return {peaks:filtered.map(({frame,quality,reason,energyAttack,prominence,vowelChange,speechShape,silenceFrames,acousticEnd,continuity,...e})=>e),bpm:tempo.bpm,beat:tempo.beat,phase:tempo.phase,confidence:tempo.confidence,...scroll,leadCounts:counts};
 }
-function chartFromPeaks(peaks,settings,duration){
-  const picked=[];
-  for(const p of peaks||[]){if(!Number.isFinite(p.t)||p.t<0||p.t>=duration)continue;
-    const prev=picked[picked.length-1];if(!prev||p.t-prev.t>=settings.gap)picked.push(p);
-    else if((p.source==='vocal'&&prev.source!=='vocal')||(p.source===prev.source&&(prev.duration||0)<MIN_SUSTAIN&&((p.duration||0)>=MIN_SUSTAIN||(p.strength*(1+.28*(p.accent||0)+.13*(p.beatFit||0)))>prev.strength*(1+.28*(prev.accent||0)+.13*(prev.beatFit||0))*1.25)))picked[picked.length-1]=p;
+// Choose the most musical playable subset across the whole phrase instead of
+// greedily replacing one note at a time. The weight is positive even for
+// softer notes, so a clean note is kept whenever the spacing allows it.
+function selectPlayablePeaks(peaks,settings,duration){
+  const items=(peaks||[]).filter(p=>Number.isFinite(p.t)&&p.t>=0&&p.t<duration).slice().sort((a,b)=>a.t-b.t);
+  const n=items.length,dp=new Float64Array(n+1),previous=new Int32Array(n),take=new Uint8Array(n);
+  let cursor=0;const gap=Math.max(.06,settings.gap||.24);
+  for(let i=0;i<n;i++){
+    const p=items[i];while(cursor<i&&items[cursor].t<=p.t-gap+1e-7)cursor++;
+    previous[i]=cursor;
+    const weight=.82+.45*clamp(Number(p.strength)||1,0,2.6)+(p.source==='vocal'?.52:0)
+      +.22*clamp(p.accent||0,0,1)+.14*clamp(p.beatFit||0,0,1)
+      +((p.duration||0)>=MIN_SUSTAIN?.48+Math.min(.24,(p.duration||0)*.12):0);
+    const chosen=dp[cursor]+weight;
+    if(chosen>dp[i]+1e-7){dp[i+1]=chosen;take[i]=1;}else dp[i+1]=dp[i];
   }
+  const picked=[];for(let i=n;i>0;){if(take[i-1]){picked.push(items[i-1]);i=previous[i-1];}else i--;}
+  return picked.reverse();
+}
+function chartFromPeaks(peaks,settings,duration){
+  const picked=selectPlayablePeaks(peaks,settings,duration);
   const pitches=picked.map(p=>p.pitch).filter(Number.isFinite).sort((a,b)=>a-b),lo=pitches.length?pitches[Math.floor((pitches.length-1)*.10)]:42,hi=pitches.length?pitches[Math.floor((pitches.length-1)*.90)]:82,span=Math.max(7,hi-lo);
   function laneOf(pitch){return Math.min(settings.lanes-1,Math.floor(Math.max(0,Math.min(.999,(pitch-lo+.5)/(span+1)))*settings.lanes));}
   function note(p,lane,length,chord=false){let len=Math.max(0,Math.min(length||0,duration-p.t));if(len<MIN_SUSTAIN)len=0;return {t:p.t,lane,duration:len,end:p.t+len,chord,done:false,holding:false,broken:false};}
@@ -651,5 +823,5 @@ function chartFromPeaks(peaks,settings,duration){
   }
   return chart;
 }
-return {RATE,HOP,MIN_SUSTAIN,toMono,toAnalysisAudio,analyzeSamples,chartFromPeaks};
+return {RATE,HOP,MIN_SUSTAIN,VERSION:31,toMono,toAnalysisAudio,analyzeSamples,chartFromPeaks};
 });

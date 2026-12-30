@@ -181,7 +181,7 @@ function buildPads(){
   letters.forEach((letter,i)=>{
     const pad=document.createElement('button');pad.type='button';pad.className='pad';
     pad.style.setProperty('--c',colors[i]);pad.setAttribute('aria-label','Nada '+names[i]);
-    pad.innerHTML='<b>'+laneLabel(i)+'</b><small>'+names[i]+'</small>';
+    pad.innerHTML='<b>'+laneLabel(i)+'</b>';
     pad.addEventListener('pointerdown',e=>{if(!splashOpen&&!$('controlSetup').open)pressTouchPointer(e,i,pad);});
     bindTouchRelease(pad);el.append(pad);
   });
@@ -275,7 +275,7 @@ async function analyze(buffer){
   // Worker keeps the menus and game animation responsive while local audio is analyzed.
   if(typeof Worker==='function'){
     try{const result=await new Promise((resolve,reject)=>{
-      const w=new Worker('rhythm-worker.js?v=26');
+      const w=new Worker('rhythm-worker.js?v=31');
       w.onmessage=e=>{w.terminate();if(e.data.error)reject(new Error(e.data.error));else resolve(e.data.result);};
       w.onerror=e=>{w.terminate();reject(new Error(e.message||'Analisis audio gagal'));};
       w.postMessage({samples,side,duration:buffer.duration},side?[samples.buffer,side.buffer]:[samples.buffer]);
@@ -297,7 +297,7 @@ async function getTrack(s){if(!s.buffer){const ac=audio();let bytes;
   if(s.blob)bytes=await s.blob.arrayBuffer();else{const res=await fetch(s.url);if(!res.ok)throw Error('Audio latihan tidak dapat dimuat.');bytes=await res.arrayBuffer();}
   s.buffer=await ac.decodeAudioData(bytes);s.duration=s.buffer.duration;}
   if(!s.peaks){const result=await analyze(s.buffer);Object.assign(s,result);}return s;}
-async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||($('controlSetup').open||$('deleteSongDialog').open))return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({autoBoost,song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';},onChangeSong:chooseAnotherSong});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Mendeteksi tempo, ketukan, melodi dan panjang setiap nada.</p>');lockSettings(true);
+async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||($('controlSetup').open||$('deleteSongDialog').open))return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({autoBoost,song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';},onChangeSong:chooseAnotherSong});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Menganalisis serangan nada, vokal, melodi gitar, tempo, dan sustain pada lagu.</p>');lockSettings(true);
 try{await audio().resume();const track=await getTrack(songs[selected]);if(ticket!==session)return;activeTrack=track;playMotion=tempoProfile(track,difficulty);chart=createChart(track);missCursor=0;lastProgress=-1;clearHolds();if(!chart.length)throw Error('Tidak ada ketukan yang cukup jelas pada audio ini. Coba lagu lain.');score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();$('overlay').classList.add('hide');$('judge').textContent='';pausedAt=-countInSeconds(playMotion,calibration);state='playing';clearTouchInputs();applyGameQuality();$('playingState').textContent='SEDANG BERMAIN';$('pause').disabled=false;$('pause').textContent='Ⅱ';$('stop').disabled=false;setTitle(track);lockSettings(true);schedule(pausedAt);updateBoost();}
 catch(e){if(ticket!==session)return;menu();$('importStatus').textContent='Tidak bisa memulai: '+(e.message||'audio tidak terbaca');}finally{if(ticket===session)busy=false;}}
 // Establish the mapping from the scheduled audio event to monotonic performance time ONCE.

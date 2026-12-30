@@ -476,3 +476,8 @@ body.touch-playing{overflow:hidden;overscroll-behavior:none;background:#100d17}
 .combo-display .multi{font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
 .combo-display>b{min-width:0;font-size:clamp(25px,3.7vw,54px)}
 @media(max-width:600px){.combo-display .multi{min-width:35px;padding-inline:4px}.combo-display>b{font-size:clamp(20px,5vw,30px)}}
+
+/* Color-only fret boxes; retain optional key mapping and accessible labels. */
+.pad-deck .pad{min-height:44px;align-content:center;justify-content:center}
+.pad-deck .pad b:empty{display:none}
+.touch-controls .pad-deck .pad{justify-content:center}
