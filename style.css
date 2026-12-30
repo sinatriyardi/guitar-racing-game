@@ -471,3 +471,8 @@ body.touch-playing{overflow:hidden;overscroll-behavior:none;background:#100d17}
 .game.boost-active .boost-console.active .boost-button small,.game.boost-active .touch-boost.active small{color:#153e5a}
 .game.light-mode.boost-active .motion-note,.game.light-mode.boost-active .pad,.game.light-mode.boost-active .boost-console.active,.game.light-mode.boost-active .multi,.game.light-mode.boost-active .overdrive-banner{box-shadow:none}
 @media(max-width:600px){.song-delete{flex-basis:47px;font-size:10px}.overdrive-banner{top:3%;padding:5px 11px}.session-actions{margin-top:6px}}
+
+/* Two-digit combo multiplier: keep numbers stable as the bonus changes. */
+.combo-display .multi{font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
+.combo-display>b{min-width:0;font-size:clamp(25px,3.7vw,54px)}
+@media(max-width:600px){.combo-display .multi{min-width:35px;padding-inline:4px}.combo-display>b{font-size:clamp(20px,5vw,30px)}}

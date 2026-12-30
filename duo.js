@@ -2,7 +2,8 @@
 (function(root){
 'use strict';
 const BOOST_COLOR='#53c9ff';
-const colors=['#a9f56e','#ff657f','#ffe16a','#69c1ff','#c6a0ff'], names=['Hijau','Merah','Kuning','Biru','Ungu','Overdrive 2×','Whammy'];
+const {BOOST_TARGET,BOOST_SECONDS,baseMultiplier}=root.GuitarScore;
+const colors=['#a9f56e','#ff657f','#ffe16a','#69c1ff','#c6a0ff'], names=['Hijau','Merah','Kuning','Biru','Ungu','Overdrive manual','Whammy'];
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const number=n=>Math.round(n).toLocaleString('id-ID');
 const format=t=>{t=Math.max(0,Math.floor(t));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
@@ -16,18 +17,20 @@ function inputSet(g,previous=new Set()){
 function groupChart(chart){
   const groups=[];for(const n of chart){let g=groups[groups.length-1];if(!g||Math.abs(g.t-n.t)>.0001){g={t:n.t,notes:[],status:0,presses:new Map(),deadline:Infinity};groups.push(g)}g.notes.push({...n});}return groups;
 }
-function createPlayer(chart){
-  return {groups:groupChart(chart),cursor:0,held:new Set(),holds:[],score:0,combo:0,maxCombo:0,hits:0,misses:0,perfect:0,charge:0,boostUntil:-Infinity,flash:Array(5).fill(-Infinity),feedback:'',feedbackUntil:-Infinity,whammy:0,resumeGrace:-Infinity,total:chart.length};
+function createPlayer(chart,autoBoost=true){
+  return {groups:groupChart(chart),cursor:0,held:new Set(),holds:[],score:0,combo:0,maxCombo:0,hits:0,misses:0,perfect:0,charge:0,autoBoost,boostUntil:-Infinity,flash:Array(5).fill(-Infinity),feedback:'',feedbackUntil:-Infinity,whammy:0,resumeGrace:-Infinity,total:chart.length};
 }
 const accuracy=p=>p.hits+p.misses?Math.round(p.hits/(p.hits+p.misses)*100):0;
-const multiplier=(p,t)=>Math.min(4,1+Math.floor(p.combo/10))*(p.boostUntil>t?2:1);
+const multiplier=(p,t)=>baseMultiplier(p.combo)*(p.boostUntil>t?2:1);
 function feedback(p,message,t){p.feedback=message;p.feedbackUntil=t+.52;}
 function resetCombo(p,message,t){p.combo=0;p.charge=0;feedback(p,message,t)}
 function miss(p,g,t){if(g.status)return;g.status=2;p.misses+=g.notes.length;resetCombo(p,'MISS',t)}
+function activateBoost(p,t){if(p.charge<BOOST_TARGET||p.boostUntil>t)return false;p.charge=0;p.boostUntil=t+BOOST_SECONDS;return true;}
 function award(p,g,t,w){
-  g.status=1;p.combo++;p.maxCombo=Math.max(p.combo,p.maxCombo);if(p.boostUntil<=t)p.charge=Math.min(20,p.charge+1);
+  g.status=1;p.combo++;p.maxCombo=Math.max(p.combo,p.maxCombo);if(p.boostUntil<=t)p.charge=Math.min(BOOST_TARGET,p.charge+1);
+  const triggered=p.autoBoost&&activateBoost(p,t);
   let allPerfect=true;for(const n of g.notes){const perfect=Math.abs((g.presses.get(n.lane)??t)-n.t)<w*.42;allPerfect&&=perfect;p.hits++;if(perfect)p.perfect++;p.score+=(perfect?100:65)*multiplier(p,t);p.flash[n.lane]=t+.3;if(n.duration>0&&n.end>t+.08)p.holds.push({n,next:n.t+.1,release:null,perfect})}
-  feedback(p,(allPerfect?'PERFECT':'GOOD')+(g.notes.length>1?' ×2':'')+(g.notes.some(n=>n.duration>0)?' · TAHAN':''),t);
+  feedback(p,triggered?'OVERDRIVE '+multiplier(p,t)+'×!':(allPerfect?'PERFECT':'GOOD')+(g.notes.length>1?' ×2':'')+(g.notes.some(n=>n.duration>0)?' · TAHAN':''),t);
 }
 function advance(p,t,w){
   for(let i=p.holds.length-1;i>=0;i--){const h=p.holds[i],n=h.n,held=p.held.has(n.lane);
@@ -52,7 +55,7 @@ function press(p,lane,t,w){
 }
 function tickPlayer(p,t,w,held,edges,boost=false,whammy=0){
   p.held=held;p.whammy=whammy;advance(p,t,w);
-  if(boost&&p.charge>=20&&p.boostUntil<=t){p.charge=0;p.boostUntil=t+12;}
+  if(boost&&activateBoost(p,t))feedback(p,'OVERDRIVE '+multiplier(p,t)+'×!',t);
   for(const lane of edges)press(p,lane,t,w);
 }
 function resultFor(mode,players){const [a,b]=players;return mode==='tandem'?{title:'Tandem selesai!',score:a.score+b.score,accuracy:Math.round((a.hits+b.hits)/Math.max(1,a.hits+a.misses+b.hits+b.misses)*100)}:{title:a.score===b.score?'Seri!':a.score>b.score?'Pemain 1 menang!':'Pemain 2 menang!'};}
@@ -126,7 +129,7 @@ async function start(){
   try{await options.audio().resume();const loaded=await options.getTrack(options.song);if(ticket!==loadTicket)return;
     if(!mapping.every(m=>ready(m,getPads())))throw Error('Salah satu stik terputus. Hubungkan kembali kedua stik.');
     track=loaded;profile=options.tempoProfile(track);chart=options.makeChart(track,profile);w=options.window;if(!chart.length)throw Error('Tidak ada nada yang cukup jelas.');
-    players=[createPlayer(chart),createPlayer(chart)];makeBoards();$('Lobby').hidden=true;$('Play').hidden=false;$('Modal').hidden=true;$('ModeName').textContent=mode==='tandem'?'TANDEM · SKOR BERSAMA':'VERSUS · DUEL';$('SharedLabel').textContent=mode==='tandem'?'SKOR TIM':'SELISIH SKOR';$('Resume').disabled=false;$('Pause').disabled=false;phase='playing';uiAt=0;pausedAt=-Math.max(2.5,profile.travelSeconds+.35+Math.max(0,options.calibration/1000));schedule(pausedAt);renderStats(pausedAt);
+    players=[createPlayer(chart,options.autoBoost),createPlayer(chart,options.autoBoost)];makeBoards();$('Lobby').hidden=true;$('Play').hidden=false;$('Modal').hidden=true;$('ModeName').textContent=mode==='tandem'?'TANDEM · SKOR BERSAMA':'VERSUS · DUEL';$('SharedLabel').textContent=mode==='tandem'?'SKOR TIM':'SELISIH SKOR';$('Resume').disabled=false;$('Pause').disabled=false;phase='playing';uiAt=0;pausedAt=-Math.max(2.5,profile.travelSeconds+.35+Math.max(0,options.calibration/1000));schedule(pausedAt);renderStats(pausedAt);
   }catch(e){if(ticket!==loadTicket)return;lobby();setText($('Message'),'Tidak bisa mulai: '+(e.message||'audio tidak terbaca'));}
 }
 function schedule(position){stopAudio();const ac=options.audio(),now=performance.now(),ct=ac.currentTime,offset=Math.max(0,position),startAt=Math.max(ct+.015,ct-position);origin=now/1000+startAt-offset-ct+options.outputDelay(ac,now,ct);source=ac.createBufferSource();source.buffer=track.buffer;source.connect(options.gain());source.start(startAt,offset);}
@@ -139,12 +142,12 @@ function finish(t){for(const p of players)advance(p,Math.max(t,track.duration+w+
 function makeBoards(){
   const parent=$('Boards');parent.replaceChildren();boards=players.map((p,i)=>{const card=document.createElement('article');card.className='duo-board';card.dataset.player=i;
     card.innerHTML='<div class="duo-playerbar"><div><h3>Pemain '+(i+1)+'</h3><strong class="duo-score">0</strong></div><div class="duo-mini"><span>Kombo <b class="duo-combo">0</b></span><span>Akurasi <b class="duo-accuracy">—</b></span></div></div><div class="duo-highway"><canvas aria-label="Lintasan Pemain '+(i+1)+'"></canvas><div class="duo-overdrive" aria-hidden="true">ϟ OVERDRIVE 2×</div><div class="duo-judge"></div></div><div class="duo-foot"><span class="duo-mult">1×</span><div class="duo-energy"><small>OVERDRIVE <b>0/20</b></small><div><i></i></div></div><button class="duo-boost" disabled>ϟ 2×</button></div>';
-    parent.append(card);const canvas=card.querySelector('canvas'),q=s=>card.querySelector(s),board={card,canvas,ctx:canvas.getContext('2d'),score:q('.duo-score'),combo:q('.duo-combo'),accuracy:q('.duo-accuracy'),judge:q('.duo-judge'),mult:q('.duo-mult'),energy:q('.duo-energy b'),fill:q('.duo-energy i'),boost:q('.duo-boost'),base:null,width:0,height:0};
-    board.boost.onclick=()=>{const t=clock(performance.now())+options.calibration/1000;if(phase==='playing'&&p.charge>=20&&p.boostUntil<=t){p.charge=0;p.boostUntil=t+12;}};return board;
+    parent.append(card);const canvas=card.querySelector('canvas'),q=s=>card.querySelector(s),board={card,canvas,ctx:canvas.getContext('2d'),score:q('.duo-score'),combo:q('.duo-combo'),accuracy:q('.duo-accuracy'),judge:q('.duo-judge'),mult:q('.duo-mult'),energy:q('.duo-energy b'),fill:q('.duo-energy i'),boost:q('.duo-boost'),banner:q('.duo-overdrive'),base:null,width:0,height:0};
+    board.boost.onclick=()=>{const t=clock(performance.now())+options.calibration/1000;if(phase==='playing'&&activateBoost(p,t))feedback(p,'OVERDRIVE '+multiplier(p,t)+'×!',t);};return board;
   });
 }
 function renderStats(t){
-  players.forEach((p,i)=>{const b=boards[i];if(!b)return;const aligned=t+options.calibration/1000,boost=p.boostUntil>aligned;b.card.classList.toggle('boost-active',boost);setText(b.score,number(p.score));setText(b.combo,p.combo);setText(b.accuracy,p.hits+p.misses?accuracy(p)+'%':'—');setText(b.mult,multiplier(p,aligned)+'×');setText(b.energy,boost?'AKTIF':p.charge+'/20');b.fill.style.width=(boost?clamp((p.boostUntil-aligned)/12,0,1):p.charge/20)*100+'%';b.boost.disabled=phase!=='playing'||p.charge<20||boost;setText(b.judge,aligned<p.feedbackUntil?p.feedback:'');b.judge.classList.toggle('bad',/MISS|OFF BEAT|TERLEPAS/.test(p.feedback));});
+  players.forEach((p,i)=>{const b=boards[i];if(!b)return;const aligned=t+options.calibration/1000,boost=p.boostUntil>aligned;b.card.classList.toggle('boost-active',boost);setText(b.score,number(p.score));setText(b.combo,p.combo);setText(b.accuracy,p.hits+p.misses?accuracy(p)+'%':'—');const effective=multiplier(p,aligned);setText(b.mult,effective+'×');setText(b.banner,'ϟ OVERDRIVE '+effective+'×');setText(b.energy,boost?'AKTIF':p.charge+'/'+BOOST_TARGET);b.fill.style.width=(boost?clamp((p.boostUntil-aligned)/BOOST_SECONDS,0,1):p.charge/BOOST_TARGET)*100+'%';b.boost.disabled=phase!=='playing'||p.charge<BOOST_TARGET||boost;setText(b.boost,boost?effective+'×':p.autoBoost?'AUTO':'ϟ 16×');setText(b.judge,aligned<p.feedbackUntil?p.feedback:'');b.judge.classList.toggle('bad',/MISS|OFF BEAT|TERLEPAS/.test(p.feedback));});
   setText($('SharedScore'),number(mode==='tandem'?players[0].score+players[1].score:Math.abs(players[0].score-players[1].score)));setText($('Time'),format(t)+' / '+format(track.duration));$('Progress').style.width=(100*clamp(t/track.duration,0,1))+'%';
 }
 const textureImages={};

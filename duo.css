@@ -44,3 +44,6 @@
 .duo-board.boost-active .duo-energy i{background:linear-gradient(90deg,#1663cc,#53c9ff,#b9f4ff)}
 .duo-board.boost-active .duo-boost{background:#7bd5ff;color:#092745;border-color:#bceeff;opacity:1}
 @media(max-width:600px){.duo-top-actions{gap:4px;flex-wrap:wrap;justify-content:flex-end}.duo-top-actions button{font-size:10px;padding:6px}.duo-transport-actions{gap:3px;flex-wrap:wrap;justify-content:flex-end}.duo-transport-actions button{font-size:10px;padding:6px}.duo-overdrive{font-size:9px;padding:4px 5px}}
+
+/* Keep 16× and the shorter manual/automatic boost label inside the deck. */
+.duo-mult{white-space:nowrap;min-width:2.3ch;flex-shrink:0}
