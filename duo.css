@@ -32,3 +32,15 @@
 @media(max-height:530px) and (orientation:landscape){.duo-shell{padding:5px 10px}.duo-top{padding-bottom:5px}.duo-brand img{width:28px;height:28px}.duo-brand{font-size:14px}.duo-play{margin-top:5px}.duo-gamebar{padding-bottom:5px}.duo-highway{height:clamp(135px,calc(100dvh - 163px),330px)}.duo-playerbar,.duo-foot{padding:5px 10px}.duo-progress{padding:5px}.duo-score{font-size:20px}.duo-mini b{font-size:15px}}
 
 .duo-top-actions{display:flex;gap:6px}.duo-map-actions button:disabled{opacity:.42;cursor:not-allowed}.duo-open #duoScreen:fullscreen{overflow:auto}
+
+/* The boost belongs to its individual player, never the other board. */
+.duo-transport-actions{display:flex;gap:6px;align-items:center}
+.duo-overdrive{display:none;position:absolute;top:2%;left:50%;transform:translateX(-50%);padding:5px 10px;border-radius:7px;background:#124579e8;border:1px solid #90e8ff;color:#ecfaff;font-size:clamp(10px,1.25vw,16px);font-weight:950;letter-spacing:.07em;white-space:nowrap;box-shadow:0 0 16px #3fb9ff8c;pointer-events:none}
+.duo-board.boost-active{border-color:#85e2ff;box-shadow:0 0 20px #3bbdff75}
+.duo-board.boost-active .duo-overdrive{display:block}
+.duo-board.boost-active .duo-highway{background:linear-gradient(#1d80be55,#06162ec9),url('concert.webp') center/cover}
+.duo-board.boost-active .duo-playerbar{background:linear-gradient(135deg,#123b72,#16465e)}
+.duo-board.boost-active .duo-mult,.duo-board.boost-active .duo-playerbar h3{color:#a9ebff}
+.duo-board.boost-active .duo-energy i{background:linear-gradient(90deg,#1663cc,#53c9ff,#b9f4ff)}
+.duo-board.boost-active .duo-boost{background:#7bd5ff;color:#092745;border-color:#bceeff;opacity:1}
+@media(max-width:600px){.duo-top-actions{gap:4px;flex-wrap:wrap;justify-content:flex-end}.duo-top-actions button{font-size:10px;padding:6px}.duo-transport-actions{gap:3px;flex-wrap:wrap;justify-content:flex-end}.duo-transport-actions button{font-size:10px;padding:6px}.duo-overdrive{font-size:9px;padding:4px 5px}}

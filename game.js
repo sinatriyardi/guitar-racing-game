@@ -1,5 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
+const BOOST_COLOR='#53c9ff';
 const colors=['#a9f56e','#ff657f','#ffe16a','#69c1ff','#c6a0ff'], letters=['A','S','D','F','G'], names=['Hijau','Merah','Kuning','Biru','Ungu'];
 const difficulties={easy:{name:'Mudah',gap:.49,postHoldGap:.085,window:.32,speed:2.32,lanes:3},normal:{name:'Normal',gap:.24,postHoldGap:.080,window:.28,speed:1.95,lanes:5,chords:true,sustainChords:true,chordThreshold:.66,chordSpacing:1.35,accentThreshold:.84,beatFitThreshold:.48,holdChordSpacing:3.3,holdChordMinDuration:.40,holdAccentThreshold:.80,holdBeatFitThreshold:.45},hard:{name:'Sulit',gap:.145,postHoldGap:.065,window:.23,speed:1.60,lanes:5,chords:true,sustainChords:true,chordThreshold:.57,chordSpacing:.65,accentThreshold:.67,beatFitThreshold:.24,holdChordSpacing:2.0,holdChordMinDuration:.38,holdAccentThreshold:.65,holdBeatFitThreshold:.28}};
 // 'speed' above is the travel time at 120 BPM, not a pixel velocity.
@@ -25,6 +26,7 @@ let difficulty='normal', mode='tap', volume=.8, calibration=0, splashOpen=true, 
 let audioCtx, gain, source, anchor=0, pausedAt=0, selected=0, state='menu', busy=false, chart=[], score=0, combo=0, maxCombo=0, hits=0, misses=0, perfect=0, lastJudge=0, activePad=-1, lastInput=0, elapsed=0, session=0, activeTrack=null;
 const songs=[{title:'Pemanasan panggung',artist:'Lagu latihan orisinal',duration:32,url:'demo.mp3',buffer:null,peaks:null}];
 const localSongs=SongStore.createStore(window.indexedDB);
+let pendingDelete=null;
 let savedSongId=null;try{savedSongId=localStorage.getItem('pr-selected-song-v1');}catch{}
 function rememberSong(track){savedSongId=track.id||null;try{if(savedSongId)localStorage.setItem('pr-selected-song-v1',savedSongId);else localStorage.removeItem('pr-selected-song-v1');}catch{}}
 function songId(file){return file.name+'|'+file.size;}
@@ -105,24 +107,51 @@ function renderSongs(){
   const list=$('songList'),locked=state==='playing'||state==='paused'||busy;
   list.replaceChildren();
   songs.forEach((s,i)=>{
-    const chosen=songConfirmed&&i===selected,el=document.createElement('button');
+    const chosen=songConfirmed&&i===selected,row=document.createElement('div'),el=document.createElement('button');row.className='song-row';
     el.type='button';el.className='song'+(chosen?' selected':'');el.disabled=locked;el.setAttribute('aria-pressed',String(chosen));
-    const art=document.createElement('span');art.className='art';art.textContent=i?'♫':'ϟ';
+    const art=document.createElement('span');art.className='art';art.textContent=s.id?'♫':'ϟ';
     const text=document.createElement('div');text.className='songtext';const b=document.createElement('b');b.textContent=s.title;
     const small=document.createElement('small');small.textContent=s.artist+' · '+fmt(s.duration);text.append(b,small);el.append(art,text);
     const check=document.createElement('span');check.className=chosen?'ready':'song-pick';check.textContent=chosen?'✓':'Pilih';el.append(check);
-    el.onclick=()=>{selected=i;songConfirmed=true;rememberSong(songs[i]);menu();returnToPlay();};
-    list.append(el);
+    el.onclick=()=>{if(busy||state==='playing'||state==='paused')return;const index=songs.indexOf(s);if(index<0)return;selected=index;songConfirmed=true;rememberSong(s);menu();returnToPlay();};
+    row.append(el);
+    if(s.id){const del=document.createElement('button');del.type='button';del.className='song-delete';del.disabled=locked;del.setAttribute('aria-label','Hapus '+s.title);del.title='Hapus lagu dari game';del.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V3h8v3m3 0-1 14H6L5 6m5 4v6m4-6v6"/></svg><span>Hapus</span>';del.onclick=()=>askDeleteSong(s);row.append(del);}
+    list.append(row);
   });
   $('songCount').textContent=songs.length+' lagu';
-  $('songGuide').textContent=locked?'Lagu dikunci selama permainan.':songConfirmed?'Lagu dipilih. Tekan Mulai bermain.':'Pilih salah satu lagu sebelum mulai bermain.';
+  $('songGuide').textContent=locked?(state==='paused'?'Gunakan Berhenti & ganti lagu untuk memilih lagu lain.':'Lagu dikunci selama permainan.'):songConfirmed?'Lagu dipilih. Tekan Mulai bermain.':'Pilih salah satu lagu sebelum mulai bermain.';
   $('songLibrary').classList.toggle('needs-song',!songConfirmed&&!locked);
+}
+function askDeleteSong(track){
+  if(busy||state==='playing'||state==='paused'||!track?.id||!songs.includes(track))return;
+  pendingDelete=track;const dialog=$('deleteSongDialog');$('deleteSongName').textContent=track.title;dialog.returnValue='';dialog.showModal();
+}
+$('deleteSongDialog').addEventListener('close',()=>{const track=pendingDelete;pendingDelete=null;if($('deleteSongDialog').returnValue==='delete'&&track)deleteSong(track);});
+async function deleteSong(track){
+  if(busy||state==='playing'||state==='paused'||!track.id||!songs.includes(track))return;
+  busy=true;lockSettings(true);
+  let localOnly=false;
+  try{await localSongs.remove(track.id);}
+  catch(e){
+    if(track.artist==='Tersimpan di perangkat'){busy=false;lockSettings(false);$('importStatus').textContent='Lagu belum dapat dihapus dari penyimpanan browser. Coba lagi.';return;}
+    localOnly=true; // An import that never saved can still be removed from this session.
+  }
+  const current=songs[selected],index=songs.indexOf(track);if(index>=0)songs.splice(index,1);
+  if(current===track){selected=0;songConfirmed=false;}else{selected=Math.max(0,songs.indexOf(current));}
+  if(savedSongId===track.id)rememberSong(songConfirmed?songs[selected]:{});
+  busy=false;menu();$('importStatus').textContent=localOnly?'Lagu dihapus dari sesi ini. Penyimpanan browser tidak dapat diverifikasi.':('“'+track.title+'” berhasil dihapus dari game.');
+  await goToSongs();
 }
 async function goToSongs(){
   if(splashOpen||busy||state==='playing'||state==='paused')return;
   if(document.fullscreenElement)try{await document.exitFullscreen();}catch{}
   $('songLibrary').scrollIntoView({block:'start',behavior:'instant'});
-  const item=$('songList').children[selected]||$('songList').querySelector('button');if(item&&!item.disabled)item.focus({preventScroll:true});
+  const item=$('songList').children[selected]?.querySelector('.song')||$('songList').querySelector('.song');if(item&&!item.disabled)item.focus({preventScroll:true});
+}
+// Explicitly stop the source and release the old chart before changing songs.
+function chooseAnotherSong(){
+  if(splashOpen||busy)return;
+  songConfirmed=false;menu();goToSongs();
 }
 function returnToPlay(){
   const start=$('start');if(!start)return;
@@ -183,7 +212,7 @@ function setTitle(s){
   $('songTitle').textContent=songConfirmed?s.title:'Pilih lagu';
   $('songArtist').textContent=songConfirmed?s.artist+' · '+difficulties[difficulty].name+tempoLabel(s,motion):'Pilih lagu dari daftar untuk memulai';
 }
-function lockSettings(lock){$('qualityMode').disabled=lock;$('offset').disabled=lock;$('returnTitle').disabled=lock;$('changeControlMenu').disabled=lock;$('file').disabled=lock;document.querySelectorAll('#difficulty button[data-diff]').forEach(b=>b.disabled=lock);$('mode').disabled=lock||inputMethod==='touch';$('controlSelect').disabled=lock;renderSongs();renderMap();}
+function lockSettings(lock){$('qualityMode').disabled=lock;$('offset').disabled=lock;$('returnTitle').disabled=lock;$('changeControlMenu').disabled=lock;$('file').disabled=lock;document.querySelectorAll('#difficulty button[data-diff]').forEach(b=>b.disabled=lock);$('mode').disabled=lock||inputMethod==='touch'||inputMethod==='duo';$('controlSelect').disabled=lock;renderSongs();renderMap();}
 function baseMultiplier(){return Math.min(4,1+Math.floor(combo/10))}
 function boostActive(t=state==='playing'||state==='paused'?clock():0){return boostUntil>0&&t<boostUntil&&(state==='playing'||state==='paused')}
 function multiplier(){return baseMultiplier()*(boostActive()?2:1)}
@@ -196,7 +225,7 @@ function updateBoost(t=state==='playing'||state==='paused'?clock():0){
   const key=[percent,active,ready,boostCharge,Math.ceil(remaining),state,baseMultiplier()].join('|');
   if(key===lastBoostVisual)return;lastBoostVisual=key;
   $('boostFill').style.width=percent+'%';
-  $('boostFill').style.background=active||ready?'linear-gradient(90deg,#54bc42,#b8ff71,#edffc1)':boostCharge>=14?'linear-gradient(90deg,#ff9d39,#ffe263)':boostCharge>=7?'linear-gradient(90deg,#ff684c,#ffb347)':'linear-gradient(90deg,#e83f48,#ff7962)';
+  $('boostFill').style.background=active?'linear-gradient(90deg,#176de5,#53c9ff,#e1fbff)':ready?'linear-gradient(90deg,#54bc42,#b8ff71,#edffc1)':boostCharge>=14?'linear-gradient(90deg,#ff9d39,#ffe263)':boostCharge>=7?'linear-gradient(90deg,#ff684c,#ffb347)':'linear-gradient(90deg,#e83f48,#ff7962)';
   $('boostMeter').setAttribute('aria-valuenow',String(Math.round(v*BOOST_TARGET)));
   $('boostConsole').classList.toggle('ready',ready);
   $('boostConsole').classList.toggle('active',active);
@@ -214,7 +243,7 @@ function updateBoost(t=state==='playing'||state==='paused'?clock():0){
 function writeText(id,value){const el=$(id),text=String(value);if(el.textContent!==text)el.textContent=text;}
 function stats(){const resolved=hits+misses;writeText('score',String(score).padStart(6,'0'));writeText('combo',combo);writeText('multi',multiplier()+'×');writeText('accuracy',resolved?Math.round(100*hits/resolved)+'%':'—');updateBoost();}
 function resetBoost(){boostCharge=0;boostUntil=0;boostUses=0;lastBoostLabel='';lastBoostVisual='';}
-function activateBoost(){if(state!=='playing'||boostActive()||boostCharge<BOOST_TARGET)return;boostCharge=0;boostUntil=clock()+BOOST_SECONDS;boostUses++;judge('OVERDRIVE 2×!','#caff88');stats();}
+function activateBoost(){if(state!=='playing'||boostActive()||boostCharge<BOOST_TARGET)return;boostCharge=0;boostUntil=clock()+BOOST_SECONDS;boostUses++;judge('OVERDRIVE 2×!','#a6eaff');stats();}
 function clearCombo(){combo=0;boostCharge=0;stats();}
 function failPendingChord(){if(!pendingChord)return false;const group=pendingChord.notes;pendingChord=null;let failed=false;for(const n of group)if(!n.done){n.done=true;misses++;failed=true;}if(failed){clearCombo();judge('CHORD MISS','#ff869a');}return failed;}
 function expireMissedNotes(t){if(pendingChord&&t>pendingChord.deadline)failPendingChord();const deadline=t-difficulties[difficulty].window;let changed=false;while(missCursor<chart.length&&chart[missCursor].t<deadline){const n=chart[missCursor++];if(!n.done){n.done=true;misses++;changed=true;}}if(changed){clearCombo();judge('MISS','#ff869a');}return changed;}
@@ -236,7 +265,7 @@ function intro(){
   $('introControl').textContent=inputHint();
 }
 function stopSource(){if(source){try{source.stop()}catch{}source.disconnect();source=null;}}
-function menu(){clearTouchInputs();resetMotion();session++;stopSource();state='menu';busy=false;applyGameQuality();activeTrack=null;playMotion=null;chart=[];missCursor=0;lastProgress=-1;clearHolds();score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();setTitle(songs[selected]);elapsed=0;pausedAt=0;$('judge').textContent='';$('playingState').textContent=songConfirmed?'SIAP BERMAIN':'PILIH LAGU';$('progress').style.width='0%';$('time').textContent=songConfirmed?'0:00 / '+fmt(songs[selected].duration):'0:00 / —';$('pause').disabled=true;$('pause').textContent='Ⅱ';$('stop').disabled=true;lockSettings(false);intro();}
+function menu(){keyboard.clear();padHeld.clear();clearTouchInputs();resetMotion();session++;stopSource();state='menu';busy=false;applyGameQuality();activeTrack=null;playMotion=null;chart=[];missCursor=0;lastProgress=-1;clearHolds();score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();setTitle(songs[selected]);elapsed=0;pausedAt=0;$('judge').textContent='';$('playingState').textContent=songConfirmed?'SIAP BERMAIN':'PILIH LAGU';$('progress').style.width='0%';$('time').textContent=songConfirmed?'0:00 / '+fmt(songs[selected].duration):'0:00 / —';$('pause').disabled=true;$('pause').textContent='Ⅱ';$('stop').disabled=true;lockSettings(false);intro();}
 async function analyze(buffer){
   const {samples,side}=RhythmAnalysis.toAnalysisAudio(buffer);
   // Worker keeps the menus and game animation responsive while local audio is analyzed.
@@ -264,7 +293,7 @@ async function getTrack(s){if(!s.buffer){const ac=audio();let bytes;
   if(s.blob)bytes=await s.blob.arrayBuffer();else{const res=await fetch(s.url);if(!res.ok)throw Error('Audio latihan tidak dapat dimuat.');bytes=await res.arrayBuffer();}
   s.buffer=await ac.decodeAudioData(bytes);s.duration=s.buffer.duration;}
   if(!s.peaks){const result=await analyze(s.buffer);Object.assign(s,result);}return s;}
-async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||$('controlSetup').open)return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';}});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Mendeteksi tempo, ketukan, melodi dan panjang setiap nada.</p>');lockSettings(true);
+async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||($('controlSetup').open||$('deleteSongDialog').open))return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';},onChangeSong:chooseAnotherSong});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Mendeteksi tempo, ketukan, melodi dan panjang setiap nada.</p>');lockSettings(true);
 try{await audio().resume();const track=await getTrack(songs[selected]);if(ticket!==session)return;activeTrack=track;playMotion=tempoProfile(track,difficulty);chart=createChart(track);missCursor=0;lastProgress=-1;clearHolds();if(!chart.length)throw Error('Tidak ada ketukan yang cukup jelas pada audio ini. Coba lagu lain.');score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();$('overlay').classList.add('hide');$('judge').textContent='';pausedAt=-countInSeconds(playMotion,calibration);state='playing';clearTouchInputs();applyGameQuality();$('playingState').textContent='SEDANG BERMAIN';$('pause').disabled=false;$('pause').textContent='Ⅱ';$('stop').disabled=false;setTitle(track);lockSettings(true);schedule(pausedAt);updateBoost();}
 catch(e){if(ticket!==session)return;menu();$('importStatus').textContent='Tidak bisa memulai: '+(e.message||'audio tidak terbaca');}finally{if(ticket===session)busy=false;}}
 // Establish the mapping from the scheduled audio event to monotonic performance time ONCE.
@@ -300,7 +329,7 @@ function advanceHolds(t){
   }
 }
 
-function togglePause(){if(state==='playing'){pausedAt=clock();clearTouchInputs();pendingChord=null;screenWhammy=false;keyboardWhammy=false;rightStickAmount=0;stopSource();state='paused';resetMotion();$('playingState').textContent='DIJEDA';$('pause').textContent='▶';showOverlay('<div class="eyebrow">ISTIRAHAT</div><h2>Game dijeda</h2><p>Siap melanjutkan?</p><button class="primary large" id="resume">▶ Lanjutkan</button><button id="leave">Kembali ke menu</button>');$('resume').onclick=togglePause;$('leave').onclick=menu;updateBoost();}else if(state==='paused'){if(inputMethod==='stick'&&!gamepadConnected){$('resume').textContent='Hubungkan stik untuk lanjut';return;}audio().resume();state='playing';schedule(pausedAt);resumeHoldAllowance=alignedTime(pausedAt)+.26;for(const n of activeHolds)n.releaseAt=null;$('playingState').textContent='SEDANG BERMAIN';$('pause').textContent='Ⅱ';$('overlay').classList.add('hide');updateBoost();}}
+function togglePause(){if(state==='playing'){pausedAt=clock();clearTouchInputs();pendingChord=null;screenWhammy=false;keyboardWhammy=false;rightStickAmount=0;stopSource();state='paused';resetMotion();$('playingState').textContent='DIJEDA';$('pause').textContent='▶';showOverlay('<div class="eyebrow">ISTIRAHAT</div><h2>Game dijeda</h2><p>Siap melanjutkan?</p><button class="primary large" id="resume">▶ Lanjutkan</button><div class="intro-actions session-actions"><button type="button" class="intro-secondary" id="pauseChangeSong">Berhenti &amp; ganti lagu</button><button id="leave" class="intro-secondary">Kembali ke menu</button></div>');$('resume').onclick=togglePause;$('leave').onclick=menu;$('pauseChangeSong').onclick=chooseAnotherSong;renderSongs();updateBoost();}else if(state==='paused'){if(inputMethod==='stick'&&!gamepadConnected){$('resume').textContent='Hubungkan stik untuk lanjut';return;}audio().resume();state='playing';schedule(pausedAt);resumeHoldAllowance=alignedTime(pausedAt)+.26;for(const n of activeHolds)n.releaseAt=null;$('playingState').textContent='SEDANG BERMAIN';$('pause').textContent='Ⅱ';$('overlay').classList.add('hide');updateBoost();}}
 function pressPad(lane){pressFlashes[lane]=performance.now()+130;const p=$('pads').children[lane];if(p){p.classList.add('pressed','lit');pressVisual[lane]=true;padVisual[lane]=true;}}
 function judge(text,color){const el=$('judge');if(el.textContent!==text)el.textContent=text;if(el.dataset.judgeColor!==color){el.dataset.judgeColor=color;el.style.color=color;}if(!judgeVisible)el.style.opacity=1;judgeVisible=true;lastJudge=performance.now();}
 function chordGroup(note){
@@ -349,8 +378,8 @@ function fretStrum(){if(state!=='playing')return;const rawTime=clock(),t=aligned
   if(!matched){clearCombo();judge('FRET SALAH','#ff869a');return;}
   for(const n of matched)pressPad(n.lane);awardGroup(matched,t,rawTime);
 }
-function finish(){resetMotion();for(const n of [...activeHolds]){if(isHeld(n.lane))finishHold(n);else breakHold(n);}clearHolds();clearTouchInputs();stopSource();state='result';applyGameQuality();pausedAt=activeTrack.duration;boostUntil=0;boostCharge=0;updateBoost();$('playingState').textContent='LAGU SELESAI';$('pause').disabled=true;$('stop').disabled=false;$('progress').style.width='100%';const acc=hits+misses?Math.round(hits/(hits+misses)*100):0;const grade=acc>=95?'S':acc>=85?'A':acc>=70?'B':acc>=50?'C':'D';showOverlay('<div class="eyebrow">HASIL PERMAINAN</div><h2>Grade '+grade+'</h2><div class="summary-grid"><div><b>'+score.toLocaleString('id-ID')+'</b><small>Skor</small></div><div><b>'+acc+'%</b><small>Akurasi</small></div><div><b>'+maxCombo+'</b><small>Combo terbaik</small></div><div><b>'+perfect+'</b><small>Perfect</small></div></div><button class="primary large" id="retry">▶ Main lagi</button><button id="leave">Menu</button>');$('retry').onclick=()=>{state='menu';playMotion=null;startGame()};$('leave').onclick=menu;lockSettings(false);}
-$('pause').onclick=togglePause;$('stop').onclick=menu;$('boostButton').onclick=activateBoost;$('touchBoost').onclick=activateBoost;$('touchBoost').addEventListener('pointerdown',e=>{if(!$('touchBoost').disabled){e.preventDefault();activateBoost();}});$('fullscreen').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen?.();else if($('game').requestFullscreen)$('game').requestFullscreen().catch(()=>{});};
+function finish(){resetMotion();for(const n of [...activeHolds]){if(isHeld(n.lane))finishHold(n);else breakHold(n);}clearHolds();clearTouchInputs();stopSource();state='result';applyGameQuality();pausedAt=activeTrack.duration;boostUntil=0;boostCharge=0;updateBoost();$('playingState').textContent='LAGU SELESAI';$('pause').disabled=true;$('stop').disabled=false;$('progress').style.width='100%';const acc=hits+misses?Math.round(hits/(hits+misses)*100):0;const grade=acc>=95?'S':acc>=85?'A':acc>=70?'B':acc>=50?'C':'D';showOverlay('<div class="eyebrow">HASIL PERMAINAN</div><h2>Grade '+grade+'</h2><div class="summary-grid"><div><b>'+score.toLocaleString('id-ID')+'</b><small>Skor</small></div><div><b>'+acc+'%</b><small>Akurasi</small></div><div><b>'+maxCombo+'</b><small>Combo terbaik</small></div><div><b>'+perfect+'</b><small>Perfect</small></div></div><button class="primary large" id="retry">▶ Main lagi</button><div class="intro-actions session-actions"><button id="resultChangeSong" class="intro-secondary">Ganti lagu</button><button id="leave" class="intro-secondary">Menu</button></div>');$('retry').onclick=()=>{state='menu';playMotion=null;startGame()};$('leave').onclick=menu;$('resultChangeSong').onclick=chooseAnotherSong;lockSettings(false);}
+$('pause').onclick=togglePause;$('stop').onclick=chooseAnotherSong;$('boostButton').onclick=activateBoost;$('touchBoost').onclick=activateBoost;$('touchBoost').addEventListener('pointerdown',e=>{if(!$('touchBoost').disabled){e.preventDefault();activateBoost();}});$('fullscreen').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen?.();else if($('game').requestFullscreen)$('game').requestFullscreen().catch(()=>{});};
 // The preparation overlay is rebuilt when a song or controller changes;
  // delegate to the stable wrapper so the difficulty control always works.
 $('intro').addEventListener('click',e=>{
@@ -481,6 +510,7 @@ function pollGamepad(now){const frequent=inputMethod==='stick'||capture>=0||($('
   if(lastGamepad!==g.index){prevInput=next;lastGamepad=g.index;padHeld.clear();setupReleaseCode=null;return;}
   const edges=[...next].filter(k=>!prevInput.has(k));
   if($('controlSetup').open){padHeld.clear();if(setupMethod==='mapping'){if(setupReleaseCode&&!next.has(setupReleaseCode))setupReleaseCode=null;if(!setupReleaseCode&&edges.length)acceptSetupInput(edges[0]);}prevInput=next;return;}
+  if($('deleteSongDialog').open){padHeld.clear();prevInput=next;return;}
   if(capture>=0&&edges.length){const code=edges[0],used=map.findIndex((x,i)=>i!==capture&&x===code);if(used>=0){$('mappingHelp').textContent=mapLabel(code)+' sudah dipakai untuk '+mappingLabels[used]+'. Pilih tombol lain.';}else{map[capture]=code;capture=-1;saveMap();renderMap();updateInputUI();}prevInput=next;return;}
   padHeld.clear();
   if(inputMethod==='stick'){
@@ -493,7 +523,7 @@ function pollGamepad(now){const frequent=inputMethod==='stick'||capture>=0||($('
   prevInput=next;
 }
 function keyLane(e){const key=e.key.toLowerCase();if(letters.map(x=>x.toLowerCase()).includes(key))return letters.map(x=>x.toLowerCase()).indexOf(key);if('12345'.includes(key)&&key.length===1)return +key-1;return -1;}
-window.addEventListener('keydown',e=>{if(splashOpen||$('controlSetup').open||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='Escape'){e.preventDefault();if(!e.repeat)togglePause();return;}if(inputMethod!=='keyboard')return;if(e.code==='KeyW'&&state==='playing'){e.preventDefault();keyboardWhammy=true;return;}const lane=keyLane(e);if(lane>=0){e.preventDefault();if(!keyboard.has(lane)&&!e.repeat){keyboard.add(lane);pressPad(lane);if(mode==='tap')hit(lane)}}else if(e.key.toLowerCase()==='b'&&state==='playing'){e.preventDefault();if(!e.repeat)activateBoost()}else if(e.code==='Space'&&mode==='strum'&&state==='playing'){e.preventDefault();if(!e.repeat)fretStrum()}});
+window.addEventListener('keydown',e=>{if(splashOpen||$('controlSetup').open||$('deleteSongDialog').open||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='Escape'){e.preventDefault();if(!e.repeat)togglePause();return;}if(inputMethod!=='keyboard')return;if(e.code==='KeyW'&&state==='playing'){e.preventDefault();keyboardWhammy=true;return;}const lane=keyLane(e);if(lane>=0){e.preventDefault();if(!keyboard.has(lane)&&!e.repeat){keyboard.add(lane);pressPad(lane);if(mode==='tap')hit(lane)}}else if(e.key.toLowerCase()==='b'&&state==='playing'){e.preventDefault();if(!e.repeat)activateBoost()}else if(e.code==='Space'&&mode==='strum'&&state==='playing'){e.preventDefault();if(!e.repeat)fretStrum()}});
 window.addEventListener('keyup',e=>{if(e.code==='KeyW')keyboardWhammy=false;const lane=keyLane(e);if(lane>=0)keyboard.delete(lane);});window.addEventListener('blur',()=>{keyboard.clear();clearTouchInputs();keyboardWhammy=false;screenWhammy=false;rightStickAmount=0;if(state==='playing')togglePause()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='playing')togglePause();});
 // A compact highway with a continuous responsive width, rather than a
 // broad fan. The top stays comfortably open and the receptor pitch is tighter.
@@ -520,7 +550,7 @@ function drawBase(over){
   if(!staticDirty&&baseBoost===over)return;staticDirty=false;baseBoost=over;
   const c=baseCtx,center=cw/2,top=ch*.18,bottom=ch*.91,roadWidth=roadSize()*cw,topWidth=roadTopSize()*cw;
   c.clearRect(0,0,cw,ch);
-  if(over){const halo=c.createRadialGradient(center,bottom,10,center,bottom,roadWidth*.8);halo.addColorStop(0,'#d0ff6b37');halo.addColorStop(1,'#d0ff6b00');c.fillStyle=halo;c.fillRect(0,0,cw,ch);}
+  if(over){const halo=c.createRadialGradient(center,bottom,10,center,bottom,roadWidth*.8);halo.addColorStop(0,'#45b8ff65');halo.addColorStop(1,'#45b8ff00');c.fillStyle=halo;c.fillRect(0,0,cw,ch);}
   const shape=[[center-topWidth/2,top],[center+topWidth/2,top],[center+roadWidth/2,bottom],[center-roadWidth/2,bottom]];
   poly(shape,'#191821',null,1,c);
   const theme=trackThemes[trackTheme],img=theme.image;
@@ -537,10 +567,10 @@ function drawBase(over){
     c.restore();
   }
   const grad=c.createLinearGradient(0,top,0,bottom);grad.addColorStop(0,theme.shade[0]);grad.addColorStop(.52,theme.shade[1]);grad.addColorStop(1,theme.shade[2]);
-  poly(shape,grad,over?'#b8f575':'#8c829e',2,c);
+  poly(shape,grad,over?'#52c6ff':'#8c829e',2,c);
   // Only stationary horizontal guides on the textured 3D runway.
   drawGridLines(c,[.125,.25,.375,.5,.625,.75,.875]);
-  c.strokeStyle=over?'#cdff88':'#eee3ff';c.lineWidth=3;c.beginPath();
+  c.strokeStyle=over?'#a9eeff':'#eee3ff';c.lineWidth=3;c.beginPath();
   c.moveTo(center-topWidth/2,top);c.lineTo(center-roadWidth/2,bottom);
   c.moveTo(center+topWidth/2,top);c.lineTo(center+roadWidth/2,bottom);c.stroke();
 }
@@ -608,40 +638,40 @@ function syncMotion(now,rawTime){
 }
 // Cached, original flame silhouettes keep the hit animation cheap even in Mode Ringan.
 const flameSprites=[];
-function flameSprite(lane){
-  if(flameSprites[lane])return flameSprites[lane];
+function flameSprite(lane,over=false){
+  const index=lane+(over?5:0);if(flameSprites[index])return flameSprites[index];
   const sprite=document.createElement('canvas');sprite.width=144;sprite.height=136;
-  const c=sprite.getContext('2d'),hue=colors[lane];
+  const c=sprite.getContext('2d'),hue=over?BOOST_COLOR:colors[lane];
   const aura=c.createRadialGradient(72,109,8,72,91,60);
   aura.addColorStop(0,hue+'a0');aura.addColorStop(.5,hue+'40');aura.addColorStop(1,hue+'00');
   c.fillStyle=aura;c.fillRect(0,0,144,136);
   const fill=c.createLinearGradient(0,13,0,127);
-  fill.addColorStop(0,'#ff6a1b18');fill.addColorStop(.24,'#ff842c');fill.addColorStop(.57,'#ffce45');fill.addColorStop(.81,'#fff5ab');fill.addColorStop(1,hue);
+  fill.addColorStop(0,over?'#216eff18':'#ff6a1b18');fill.addColorStop(.24,over?'#236dff':'#ff842c');fill.addColorStop(.57,over?'#40c9ff':'#ffce45');fill.addColorStop(.81,over?'#c2f5ff':'#fff5ab');fill.addColorStop(1,hue);
   c.fillStyle=fill;c.beginPath();c.moveTo(72,126);
   c.bezierCurveTo(17,127,11,101,29,79);c.bezierCurveTo(40,65,30,47,34,35);
   c.bezierCurveTo(44,59,44,73,55,77);c.bezierCurveTo(47,52,71,49,67,9);
   c.bezierCurveTo(93,28,100,52,85,76);c.bezierCurveTo(101,71,106,56,111,44);
   c.bezierCurveTo(115,70,106,80,122,91);c.bezierCurveTo(139,116,104,130,72,126);c.fill();
   const inner=c.createLinearGradient(0,52,0,127);
-  inner.addColorStop(0,'#fff7b530');inner.addColorStop(.53,'#fff6a6');inner.addColorStop(1,'#ffffff');
+  inner.addColorStop(0,over?'#8fe8ff30':'#fff7b530');inner.addColorStop(.53,over?'#b9f4ff':'#fff6a6');inner.addColorStop(1,'#ffffff');
   c.fillStyle=inner;c.beginPath();c.moveTo(72,124);c.bezierCurveTo(39,125,39,107,52,91);
   c.bezierCurveTo(64,82,72,74,71,53);c.bezierCurveTo(93,69,82,88,101,102);
   c.bezierCurveTo(112,116,93,126,72,124);c.fill();
-  flameSprites[lane]=sprite;return sprite;
+  flameSprites[index]=sprite;return sprite;
 }
-function paintFlame(g,lane,now,held){
+function paintFlame(g,lane,now,held,over=false){
   const remaining=hitFlashes[lane]-now;
   if(remaining<=0&&!held)return;
   const age=Math.min(1,Math.max(0,1-remaining/340)),impact=remaining>0?1-age:0;
   const sustain=held ? .44 : 0,energy=Math.max(impact,sustain);
   const flicker=held?1+.07*Math.sin(now*.022+lane*1.7):1;
-  const w=Math.min(113,Math.max(35,g.w*.98))*(.80+.20*energy),h=w*(.92+.38*impact)*flicker;
+  const w=Math.min(113,Math.max(35,g.w*.98))*(.80+.20*energy)*(over?1.17:1),h=w*(.92+.38*impact)*flicker;
   ctx.globalAlpha=Math.min(.98,Math.max(impact*.98,held ? .64 : 0));
   // Fire rises from the target, not from the moving note.
-  ctx.drawImage(flameSprite(lane),g.x-w/2,g.y-h*.91,w,h);
+  ctx.drawImage(flameSprite(lane,over),g.x-w/2,g.y-h*.91,w,h);
   if(remaining>0){
-    ctx.globalAlpha=impact;ctx.fillStyle='#fff4ac';
-    const count=lightMode?5:9;
+    ctx.globalAlpha=impact;ctx.fillStyle=over?'#baf5ff':'#fff4ac';
+    const count=lightMode?5:over?13:9;
     for(let j=0;j<count;j++){
       const a=(j/(count-1)-.5)*1.95,rad=8+age*(37+(j%3)*7);
       const x=g.x+Math.sin(a)*rad,y=g.y-Math.cos(a)*rad;
@@ -649,6 +679,7 @@ function paintFlame(g,lane,now,held){
       ctx.fillRect(x-size/2,y-size/2,size,size*1.7);
     }
   }
+  if(over&&remaining>0&&!lightMode){ctx.globalAlpha=impact*.7;ctx.strokeStyle='#a1eeff';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(g.x,g.y,g.w*.48+age*24,g.w*.13+age*8,0,0,2*Math.PI);ctx.stroke();}
   ctx.globalAlpha=1;
 }
 // Draw the held ribbon directly from the receptor to its true, time-aligned endpoint.
@@ -671,15 +702,15 @@ function drawWhammyRibbon(a,b,aw,bw,hue,level,now,lane){
 // Layered, original arcade receptors: each cached sprite has a dark glass
 // center, gunmetal bevel and a clearly colored rim. No button text on the track.
 const receptorSprites=Array.from({length:5},()=>[]);
-function receptorSprite(lane,stateIndex){
-  if(receptorSprites[lane][stateIndex])return receptorSprites[lane][stateIndex];
+function receptorSprite(lane,stateIndex,over=false){
+  const index=stateIndex+(over?3:0);if(receptorSprites[lane][index])return receptorSprites[lane][index];
   const sprite=document.createElement('canvas');sprite.width=192;sprite.height=88;
-  const c=sprite.getContext('2d'),hue=colors[lane],lit=stateIndex!==0,pressed=stateIndex===2;
+  const c=sprite.getContext('2d'),hue=over?BOOST_COLOR:colors[lane],lit=stateIndex!==0,pressed=stateIndex===2;
   function oval(x,y,rx,ry,fill,stroke,line=1){c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);if(fill){c.fillStyle=fill;c.fill();}if(stroke){c.strokeStyle=stroke;c.lineWidth=line;c.stroke();}}
   function gradient(stops,y1=8,y2=78){const g=c.createLinearGradient(0,y1,0,y2);for(const [at,color] of stops)g.addColorStop(at,color);return g;}
   const metal=gradient([[0,'#e2e5f0'],[.19,'#747e8b'],[.49,'#242834'],[.74,'#090d16'],[1,'#8293a7']]);
   const ring=gradient([[0,'#fffef2'],[.16,hue],[.55,hue],[.75,hue+'c4'],[1,'#151c29']]);
-  const well=lit?gradient([[0,'#fafcf9'],[.18,hue],[.64,hue+'cd'],[1,'#120e1c']]):gradient([[0,'#0b1020'],[.48,'#23283f'],[1,'#0b0d17']]);
+  const well=lit?gradient([[0,'#fafcf9'],[.18,hue],[.64,hue+'cd'],[1,'#120e1c']]):over?gradient([[0,'#174b88'],[.48,'#0c3c70'],[1,'#091a33']]):gradient([[0,'#0b1020'],[.48,'#23283f'],[1,'#0b0d17']]);
   // The outside stays centered on the hit line even while the inset is pressed.
   oval(96,47,92,35,'#080a12c7');
   oval(96,42,89,34,metal,'#111520',2.2);
@@ -692,11 +723,11 @@ function receptorSprite(lane,stateIndex){
   oval(96,cy-ry*.45,47,4.7,lit?'#ffffffc0':'#ffffff25');
   c.strokeStyle=lit?'#ffffffec':hue+'d0';c.lineWidth=2.8;c.lineCap='round';c.beginPath();c.ellipse(96,40,79,25,0,Math.PI*1.13,Math.PI*1.86);c.stroke();
   c.strokeStyle=lit?hue:'#b0b8cf80';c.lineWidth=1.7;c.beginPath();c.ellipse(96,44,86,29,0,Math.PI*.18,Math.PI*.82);c.stroke();
-  receptorSprites[lane][stateIndex]=sprite;return sprite;
+  receptorSprites[lane][index]=sprite;return sprite;
 }
-function paintReceptor(g,lane,pressed,lit){
+function paintReceptor(g,lane,pressed,lit,over=false){
   const w=g.w*RECEPTOR_FILL,h=Math.min(37,Math.max(25,w*.37));
-  ctx.drawImage(receptorSprite(lane,pressed?2:lit?1:0),g.x-w/2,g.y-h*.49,w,h);
+  ctx.drawImage(receptorSprite(lane,pressed?2:lit?1:0,over),g.x-w/2,g.y-h*.49,w,h);
 }
 const menuNotes=Array.from({length:8},(_,i)=>({t:0,lane:(i*7)%5,duration:i%5===0?.70:0,end:0,done:false}));
 function draw(now,t){
@@ -715,7 +746,7 @@ function draw(now,t){
     if(head>speed||tail<0||tail<=head)return;
     const a=roadGeom(notePosition(n.holding?0:head,speed),n.lane),b=roadGeom(notePosition(Math.min(speed,tail),speed),n.lane);
     if(a.y-b.y<2)return;const aw=Math.max(1.5,roadGeom(1,2).w*.075),bw=aw*.70;
-    const hue=colors[n.lane],whammy=n.holding&&state==='playing'&&isHeld(n.lane)?whammyLevel():0;
+    const hue=over?BOOST_COLOR:colors[n.lane],whammy=n.holding&&state==='playing'&&isHeld(n.lane)?whammyLevel():0;
     if(whammy>.015){drawWhammyRibbon(a,b,aw,bw,hue,whammy,now,n.lane);return;}
     ctx.shadowColor=hue;ctx.shadowBlur=lightMode?0:n.holding?12:6;
     poly([[a.x-aw,a.y],[b.x-bw,b.y],[b.x+bw,b.y],[a.x+aw,a.y]],hue+(n.holding?'ee':'b8'));
@@ -726,14 +757,14 @@ function draw(now,t){
   holdingLanes.fill(false);for(const n of activeHolds){drawTail(n);holdingLanes[n.lane]=true;}
   ctx.restore();
   for(let i=0;i<5;i++){const g=roadGeom(1,i),flash=hitFlashes[i]>now,pressed=isHeld(i)||pressFlashes[i]>now,lit=pressed||flash||holdingLanes[i],w=g.w*RECEPTOR_FILL;
-    if(lit&&!lightMode){const glow=ctx.createRadialGradient(g.x,g.y,2,g.x,g.y,Math.max(20,w*.83));glow.addColorStop(0,colors[i]+'a0');glow.addColorStop(1,colors[i]+'00');ctx.fillStyle=glow;ctx.fillRect(g.x-w,g.y-w,w*2,w*2);}
-    paintReceptor(g,i,pressed,lit);
-    if(state==='playing')paintFlame(g,i,now,holdingLanes[i]&&isHeld(i));
+    if((lit||over)&&!lightMode){const hue=over?BOOST_COLOR:colors[i],glow=ctx.createRadialGradient(g.x,g.y,2,g.x,g.y,Math.max(20,w*.83));glow.addColorStop(0,hue+(lit?'a0':'35'));glow.addColorStop(1,hue+'00');ctx.fillStyle=glow;ctx.fillRect(g.x-w,g.y-w,w*2,w*2);}
+    paintReceptor(g,i,pressed,lit,over);
+    if(state==='playing')paintFlame(g,i,now,holdingLanes[i]&&isHeld(i),over);
   }
   if(!native){ctx.save();ctx.beginPath();ctx.rect(0,top,cw,ch*.98-top);ctx.clip();}
-  if(!native&&!demo){for(let i=from;i+1<to;i++){const a=notes[i],b=notes[i+1];if(!a.chord||!b.chord||a.done||b.done||a.t!==b.t)continue;const p=notePosition(a.t-noteTime,speed),g1=roadGeom(p,a.lane),g2=roadGeom(p,b.lane);ctx.strokeStyle='#fffbd0bc';ctx.lineWidth=2+3*p;ctx.beginPath();ctx.moveTo(g1.x,g1.y);ctx.lineTo(g2.x,g2.y);ctx.stroke();i++;}}
+  if(!native&&!demo){for(let i=from;i+1<to;i++){const a=notes[i],b=notes[i+1];if(!a.chord||!b.chord||a.done||b.done||a.t!==b.t)continue;const p=notePosition(a.t-noteTime,speed),g1=roadGeom(p,a.lane),g2=roadGeom(p,b.lane);ctx.strokeStyle=over?'#a9eeffdc':'#fffbd0bc';ctx.lineWidth=2+3*p;ctx.beginPath();ctx.moveTo(g1.x,g1.y);ctx.lineTo(g2.x,g2.y);ctx.stroke();i++;}}
   if(!native)for(let i=to-1;i>=from;i--){const n=notes[i];if(n.done)continue;const delta=n.t-noteTime;if(delta>speed||delta< -difficulties[difficulty].window-.03)continue;const p=notePosition(delta,speed);const g=noteVisualGeom(p,n.lane),w=g.w,h=g.h;
-    ctx.shadowColor=colors[n.lane];ctx.shadowBlur=0;ctx.fillStyle=colors[n.lane];ctx.beginPath();ctx.ellipse(g.x,g.y,w/2,h/2,0,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle='#0e0c18';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff9';ctx.beginPath();ctx.ellipse(g.x,g.y-h*.10,w*.27,h*.15,0,0,Math.PI*2);ctx.fill();
+    ctx.shadowColor=over?BOOST_COLOR:colors[n.lane];ctx.shadowBlur=0;ctx.fillStyle=over?BOOST_COLOR:colors[n.lane];ctx.beginPath();ctx.ellipse(g.x,g.y,w/2,h/2,0,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle='#0e0c18';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff9';ctx.beginPath();ctx.ellipse(g.x,g.y-h*.10,w*.27,h*.15,0,0,Math.PI*2);ctx.fill();
   }
   if(!native)ctx.restore();
   if(state==='playing'&&t<0){ctx.font='900 '+Math.min(58,cw*.12)+'px sans-serif';ctx.textAlign='center';ctx.fillStyle='#fff';ctx.shadowColor='#000';ctx.shadowBlur=lightMode?0:8;ctx.fillText(String(Math.max(1,Math.ceil(-t))),center,ch*.48);ctx.shadowBlur=0;}

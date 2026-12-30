@@ -24,7 +24,7 @@ function createStore(indexedDB){
       tx.onerror=tx.onabort=()=>reject(tx.error||request.error||Error('Lagu tidak dapat disimpan.'));
     });
   }
-  return {list:()=>transaction('readonly',store=>store.getAll()),save:record=>transaction('readwrite',store=>store.put(record))};
+  return {list:()=>transaction('readonly',store=>store.getAll()),save:record=>transaction('readwrite',store=>store.put(record)),remove:id=>transaction('readwrite',store=>store.delete(id))};
 }
 return {createStore};
 });

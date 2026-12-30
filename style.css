@@ -439,3 +439,35 @@ body.touch-playing{overflow:hidden;overscroll-behavior:none;background:#100d17}
   .touch-playing .whammy-button,.touch-playing .touch-boost{min-height:44px}
   .touch-playing .pad-deck{gap:4px;padding:3px 0 4px}
 }
+
+/* v28 — durable song management and blue electric Overdrive */
+.song-row{display:flex;align-items:stretch;gap:6px;min-width:0}
+.song-row>.song{flex:1;min-width:0;width:auto}
+.song-delete{display:flex;align-items:center;justify-content:center;flex:0 0 58px;flex-direction:column;gap:4px;padding:7px 5px;background:#291e2e;border:1px solid #664053;color:#ffa9ba;font-size:10px;font-weight:800;border-radius:9px}
+.song-delete:hover:not(:disabled){background:#512738;border-color:#ff8298;color:#fff}
+.song-delete:focus-visible{outline:2px solid #ff8ba3;outline-offset:2px}
+.song-delete:disabled{opacity:.4;cursor:not-allowed}
+.delete-song-dialog{width:min(440px,calc(100vw - 28px))}
+.delete-song-dialog .delete-song-name{font-weight:800;color:#fff;margin:14px 0 8px;overflow-wrap:anywhere}
+.delete-song-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+.delete-confirm{background:#e05372;border:1px solid #ff96aa;font-weight:800;color:#160811}
+.delete-confirm:hover:not(:disabled){background:#ff7893}
+.session-actions{margin:10px 0 0}
+.overdrive-banner{display:none;position:absolute;z-index:3;pointer-events:none;top:5%;left:50%;transform:translateX(-50%);padding:7px 19px;border:1px solid #a7efff;border-radius:9px;background:linear-gradient(115deg,#143f86e8,#0876a8e8);box-shadow:0 0 22px #31b7ff8a;color:#ecfaff;font-size:clamp(12px,1.6vw,20px);font-weight:950;letter-spacing:.09em;white-space:nowrap;text-shadow:0 0 8px #a5ecff}
+.game.boost-active .overdrive-banner{display:block}
+.game.boost-active .canvas-wrap::before{background:linear-gradient(180deg,#103a6666 0%,transparent 26%,transparent 60%,#0b4c8077),radial-gradient(ellipse at 50% 70%,#056ad145 0%,transparent 70%)}
+.game.boost-active .motion-note{background:linear-gradient(180deg,#b9f1ff,#53c9ff 58%,#1477cb);border-color:#a0ddff;box-shadow:0 0 8px #4bbdffba}
+.game.boost-active .motion-tail{background:#53c9ff;filter:none}
+.game.boost-active .motion-link{background:#9fefff}
+.game.boost-active .pad{--c:#53c9ff!important;border-color:#8ee2ff;background:linear-gradient(180deg,#16498c,#142a4c);color:#bceeff;box-shadow:0 0 11px #2295e960,inset 0 1px 0 #bef2ff70}
+.game.boost-active .pad small{color:#c3f2ff}
+.game.boost-active .pad.lit,.game.boost-active .pad.pressed{background:linear-gradient(180deg,#bcf2ff,#53c9ff);color:#081b39;border-color:#dcf8ff;box-shadow:0 0 26px #44caffaa,inset 0 1px 0 #fff8}
+.game.boost-active .pad.lit small,.game.boost-active .pad.pressed small{color:#081b39}
+.game.boost-active .multi{color:#092747;background:#7bd9ff;border-color:#c9f5ff;box-shadow:0 0 16px #44bdff82}
+.game.boost-active .boost-console.active{border-color:#80dfff;box-shadow:0 0 26px #39b8ff6d}
+.game.boost-active .boost-console.active .boost-meter{border-color:#9ce6ff;box-shadow:0 0 14px #46baff66}
+.game.boost-active .boost-console.active .boost-hint{color:#b6eeff}
+.game.boost-active .boost-console.active .boost-button,.game.boost-active .touch-boost.active{background:#86e0ff;color:#082644;border-color:#c9f5ff}
+.game.boost-active .boost-console.active .boost-button small,.game.boost-active .touch-boost.active small{color:#153e5a}
+.game.light-mode.boost-active .motion-note,.game.light-mode.boost-active .pad,.game.light-mode.boost-active .boost-console.active,.game.light-mode.boost-active .multi,.game.light-mode.boost-active .overdrive-banner{box-shadow:none}
+@media(max-width:600px){.song-delete{flex-basis:47px;font-size:10px}.overdrive-banner{top:3%;padding:5px 11px}.session-actions{margin-top:6px}}
