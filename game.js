@@ -218,7 +218,7 @@ function setTitle(s){
 function lockSettings(lock){$('keyboardEdit').disabled=lock;$('shakeMode').disabled=lock;$('boostMode').disabled=lock;$('qualityMode').disabled=lock;$('offset').disabled=lock;$('returnTitle').disabled=lock;$('changeControlMenu').disabled=lock;$('file').disabled=lock;document.querySelectorAll('#difficulty button[data-diff]').forEach(b=>b.disabled=lock);$('mode').disabled=lock||inputMethod==='touch'||inputMethod==='duo';$('controlSelect').disabled=lock;renderSongs();renderMap();}
 function baseMultiplier(){return comboMultiplier(combo)}
 function boostActive(t=state==='playing'||state==='paused'?clock():0){return boostUntil>0&&t<boostUntil&&(state==='playing'||state==='paused')}
-function multiplier(t){return baseMultiplier()*(boostActive(t)?2:1)}
+function multiplier(t){return GuitarScore.effectiveMultiplier(combo,boostActive(t))}
 function updateBoost(t=state==='playing'||state==='paused'?clock():0){
   const active=boostActive(t), ready=!active&&boostCharge>=BOOST_TARGET;
   const remaining=active?Math.max(0,boostUntil-t):0;
@@ -237,11 +237,13 @@ function updateBoost(t=state==='playing'||state==='paused'?clock():0){
   $('boostButton').disabled=!ready||state!=='playing';
   const touchBoost=$('touchBoost');touchBoost.disabled=!ready||state!=='playing';touchBoost.classList.toggle('ready',ready);touchBoost.classList.toggle('active',active);
   const label=active?Math.ceil(remaining)+' dtk':boostCharge+'/'+BOOST_TARGET;
-  if(label!==lastBoostLabel){$('boostCount').textContent=label;$('touchBoostStatus').textContent=active?label:ready?'Siap!':label;lastBoostLabel=label;}
+  if(label!==lastBoostLabel){$('boostCount').textContent=label;lastBoostLabel=label;}
   const effective=multiplier(t);
-  const hint=active?'Skor '+effective+'× sedang aktif':ready?'Siap! Aktifkan sekarang':autoBoost?'Otomatis setelah 20 nada':'20 nada beruntun';
+  writeText('touchBoostText',active?'Overdrive '+effective+'×':'Overdrive 2×');
+  writeText('touchBoostStatus',active?baseMultiplier()+'× × 2 · '+label:ready?'Siap!':label);
+  const hint=active?GuitarScore.multiplierBreakdown(combo):ready?'Siap! Aktifkan sekarang':autoBoost?'Otomatis setelah 20 nada':'20 nada beruntun';
   if($('boostHint').textContent!==hint)$('boostHint').textContent=hint;
-  const text=active?effective+'× AKTIF':ready?'AKTIFKAN '+(baseMultiplier()*2)+'×':autoBoost?'Otomatis 16×':'Aktifkan 16×';
+  const text=active?effective+'× AKTIF':ready?'AKTIFKAN '+GuitarScore.effectiveMultiplier(combo,true)+'×':autoBoost?'Otomatis ×2':'Aktifkan ×2';
   if($('boostButtonText').textContent!==text)$('boostButtonText').textContent=text;
   const multi=effective+'×';if($('multi').textContent!==multi)$('multi').textContent=multi;
   writeText('overdriveBanner','ϟ OVERDRIVE '+multi);

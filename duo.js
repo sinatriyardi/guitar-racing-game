@@ -2,7 +2,7 @@
 (function(root){
 'use strict';
 const BOOST_COLOR='#53c9ff';
-const {BOOST_TARGET,BOOST_SECONDS,baseMultiplier}=root.GuitarScore;
+const {BOOST_TARGET,BOOST_SECONDS,baseMultiplier,effectiveMultiplier}=root.GuitarScore;
 const colors=['#a9f56e','#ff657f','#ffe16a','#69c1ff','#c6a0ff'], names=['Hijau','Merah','Kuning','Biru','Ungu','Overdrive manual','Whammy'];
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const number=n=>Math.round(n).toLocaleString('id-ID');
@@ -21,7 +21,7 @@ function createPlayer(chart,autoBoost=true){
   return {groups:groupChart(chart),cursor:0,held:new Set(),holds:[],score:0,combo:0,maxCombo:0,hits:0,misses:0,perfect:0,charge:0,autoBoost,boostUntil:-Infinity,flash:Array(5).fill(-Infinity),feedback:'',feedbackUntil:-Infinity,whammy:0,resumeGrace:-Infinity,total:chart.length};
 }
 const accuracy=p=>p.hits+p.misses?Math.round(p.hits/(p.hits+p.misses)*100):0;
-const multiplier=(p,t)=>baseMultiplier(p.combo)*(p.boostUntil>t?2:1);
+const multiplier=(p,t)=>effectiveMultiplier(p.combo,p.boostUntil>t);
 function feedback(p,message,t){p.feedback=message;p.feedbackUntil=t+.52;}
 function resetCombo(p,message,t){p.combo=0;p.charge=0;feedback(p,message,t)}
 function miss(p,g,t){if(g.status)return;g.status=2;p.misses+=g.notes.length;resetCombo(p,'MISS',t)}
@@ -147,7 +147,7 @@ function makeBoards(){
   });
 }
 function renderStats(t){
-  players.forEach((p,i)=>{const b=boards[i];if(!b)return;const aligned=t+options.calibration/1000,boost=p.boostUntil>aligned;b.card.classList.toggle('boost-active',boost);b.card.classList.toggle('boost-shake',boost&&phase==='playing'&&options.shakeEnabled);setText(b.score,number(p.score));setText(b.combo,p.combo);setText(b.accuracy,p.hits+p.misses?accuracy(p)+'%':'—');const effective=multiplier(p,aligned);setText(b.mult,effective+'×');setText(b.banner,'ϟ OVERDRIVE '+effective+'×');setText(b.energy,boost?'AKTIF':p.charge+'/'+BOOST_TARGET);b.fill.style.width=(boost?clamp((p.boostUntil-aligned)/BOOST_SECONDS,0,1):p.charge/BOOST_TARGET)*100+'%';b.boost.disabled=phase!=='playing'||p.charge<BOOST_TARGET||boost;setText(b.boost,boost?effective+'×':p.autoBoost?'AUTO':'ϟ 16×');setText(b.judge,aligned<p.feedbackUntil?p.feedback:'');b.judge.classList.toggle('bad',/MISS|OFF BEAT|TERLEPAS/.test(p.feedback));});
+  players.forEach((p,i)=>{const b=boards[i];if(!b)return;const aligned=t+options.calibration/1000,boost=p.boostUntil>aligned;b.card.classList.toggle('boost-active',boost);b.card.classList.toggle('boost-shake',boost&&phase==='playing'&&options.shakeEnabled);setText(b.score,number(p.score));setText(b.combo,p.combo);setText(b.accuracy,p.hits+p.misses?accuracy(p)+'%':'—');const effective=multiplier(p,aligned);setText(b.mult,effective+'×');setText(b.banner,'ϟ OVERDRIVE '+effective+'×');setText(b.energy,boost?baseMultiplier(p.combo)+'× × 2':p.charge+'/'+BOOST_TARGET);b.fill.style.width=(boost?clamp((p.boostUntil-aligned)/BOOST_SECONDS,0,1):p.charge/BOOST_TARGET)*100+'%';b.boost.disabled=phase!=='playing'||p.charge<BOOST_TARGET||boost;setText(b.boost,boost?effective+'×':p.autoBoost?'AUTO':'ϟ ×2');setText(b.judge,aligned<p.feedbackUntil?p.feedback:'');b.judge.classList.toggle('bad',/MISS|OFF BEAT|TERLEPAS/.test(p.feedback));});
   setText($('SharedScore'),number(mode==='tandem'?players[0].score+players[1].score:Math.abs(players[0].score-players[1].score)));setText($('Time'),format(t)+' / '+format(track.duration));$('Progress').style.width=(100*clamp(t/track.duration,0,1))+'%';
 }
 const textureImages={};
