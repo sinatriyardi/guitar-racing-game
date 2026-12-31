@@ -96,7 +96,7 @@ const initialMap=['b0','b1','b2','b3','b4','b12','b13','b5',null]; let map=initi
 function withWhammy(candidate){if(!Array.isArray(candidate))return candidate;return candidate.length===7?[...candidate,'b5',null]:candidate.length===8?[...candidate,null]:candidate.slice();}
 try{const s=withWhammy(JSON.parse(localStorage.getItem('pr-map-v1')));if(Array.isArray(s)&&s.length===9)map=s;const saved=JSON.parse(localStorage.getItem('pr-stik-v3'));if(saved){saved.map=withWhammy(saved.map);if(validStickMap(saved.map,saved.mode))savedStick=saved;}}catch{}
 const fmt=n=>{n=Math.max(0,Math.floor((n||0)+.001));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')};
-function audio(){if(!audioCtx){audioCtx=new (window.AudioContext||window.webkitAudioContext)();gain=audioCtx.createGain();gain.gain.value=volume;gain.connect(audioCtx.destination);}return audioCtx;}
+function audio(){if(!audioCtx){audioCtx=new (window.AudioContext||window.webkitAudioContext)();gain=audioCtx.createGain();gain.gain.value=volume;gain.connect(audioCtx.destination);GuitarEffects.prepare(audioCtx);}return audioCtx;}
 function resize(){const r=canvas.getBoundingClientRect(),w=Math.max(1,Math.round(r.width)),h=Math.max(1,Math.round(r.height)),limit=lightMode?720000:1800000;
   const ratio=Math.min(devicePixelRatio||1,lightMode?1:1.65,Math.sqrt(limit/(w*h)))*renderScale;
   const px=Math.max(1,Math.round(w*ratio)),py=Math.max(1,Math.round(h*ratio));
@@ -251,7 +251,7 @@ function updateBoost(t=state==='playing'||state==='paused'?clock():0){
 function writeText(id,value){const el=$(id),text=String(value);if(el.textContent!==text)el.textContent=text;}
 function stats(){const resolved=hits+misses;writeText('score',String(score).padStart(6,'0'));writeText('combo',combo);writeText('multi',multiplier()+'×');writeText('accuracy',resolved?Math.round(100*hits/resolved)+'%':'—');updateBoost();}
 function resetBoost(){boostCharge=0;boostUntil=0;boostUses=0;lastBoostLabel='';lastBoostVisual='';}
-function beginBoost(t){if(state!=='playing'||boostActive(t)||boostCharge<BOOST_TARGET)return false;boostCharge=0;boostUntil=t+BOOST_SECONDS;boostUses++;return true;}
+function beginBoost(t){if(state!=='playing'||boostActive(t)||boostCharge<BOOST_TARGET)return false;boostCharge=0;boostUntil=t+BOOST_SECONDS;boostUses++;GuitarEffects.cheer(audioCtx,gain);return true;}
 function activateBoost(){if(beginBoost(clock())){judge('OVERDRIVE '+multiplier()+'×!','#a6eaff');stats();}}
 function clearCombo(){combo=0;boostCharge=0;stats();}
 function failPendingChord(){if(!pendingChord)return false;const group=pendingChord.notes;pendingChord=null;let failed=false;for(const n of group)if(!n.done){n.done=true;misses++;failed=true;}if(failed){clearCombo();judge('CHORD MISS','#ff869a');}return failed;}
@@ -273,14 +273,14 @@ function intro(){
   $('introChangeControl').onclick=()=>openControlSetup();
   $('introControl').textContent=inputHint();
 }
-function stopSource(){if(source){try{source.stop()}catch{}source.disconnect();source=null;}}
+function stopSource(){GuitarEffects.stop();if(source){try{source.stop()}catch{}source.disconnect();source=null;}}
 function menu(){clearKeyboard();padHeld.clear();clearTouchInputs();resetMotion();session++;stopSource();state='menu';busy=false;applyGameQuality();activeTrack=null;playMotion=null;chart=[];missCursor=0;lastProgress=-1;clearHolds();score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();setTitle(songs[selected]);elapsed=0;pausedAt=0;$('judge').textContent='';$('playingState').textContent=songConfirmed?'SIAP BERMAIN':'PILIH LAGU';$('progress').style.width='0%';$('time').textContent=songConfirmed?'0:00 / '+fmt(songs[selected].duration):'0:00 / —';$('pause').disabled=true;$('pause').textContent='Ⅱ';$('stop').disabled=true;lockSettings(false);intro();}
 async function analyze(buffer){
   const {samples,side}=RhythmAnalysis.toAnalysisAudio(buffer);
   // Worker keeps the menus and game animation responsive while local audio is analyzed.
   if(typeof Worker==='function'){
     try{const result=await new Promise((resolve,reject)=>{
-      const w=new Worker('rhythm-worker.js?v=31');
+      const w=new Worker('rhythm-worker.js?v=34');
       w.onmessage=e=>{w.terminate();if(e.data.error)reject(new Error(e.data.error));else resolve(e.data.result);};
       w.onerror=e=>{w.terminate();reject(new Error(e.message||'Analisis audio gagal'));};
       w.postMessage({samples,side,duration:buffer.duration},side?[samples.buffer,side.buffer]:[samples.buffer]);
@@ -291,11 +291,11 @@ async function analyze(buffer){
 }
 function chartSettings(track,level,profile=tempoProfile(track,level),device=inputMethod){
   const base=difficulties[level];
-  // Slow songs get slightly more breathing room; fast songs retain the
-  // difficulty's minimum release/attack spacing. Never retime song events.
-  const spacingScale=Math.min(1.25,Math.max(1,REFERENCE_BPM/profile.bpm));
+  // Each acoustic attack carries the local rhythmic pulse. Chart density
+  // follows that pulse, while all moving notes share a constant travel speed.
+  const spacingScale=Math.min(1.2,Math.max(.85,REFERENCE_BPM/profile.bpm));
   const singleNotes=device==='touch',allowChords=!singleNotes&&!!base.chords;
-  return {...base,chords:allowChords,sustainChords:allowChords&&!!base.sustainChords,singleNotes,gap:base.gap*spacingScale,postHoldGap:(singleNotes?Math.max(.095,base.postHoldGap):base.postHoldGap)*spacingScale};
+  return {...base,chords:allowChords,sustainChords:allowChords&&!!base.sustainChords,singleNotes,adaptiveTempo:true,bpm:profile.bpm,gap:base.gap,minGap:singleNotes?({easy:.36,normal:.205,hard:.16}[level]):({easy:.34,normal:.17,hard:.108}[level]),postHoldGap:(singleNotes?Math.max(.095,base.postHoldGap):base.postHoldGap)*spacingScale};
 }
 function createChart(track){return RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,playMotion||tempoProfile(track,difficulty),inputMethod),track.duration);}
 async function getTrack(s){if(!s.buffer){const ac=audio();let bytes;
@@ -303,7 +303,7 @@ async function getTrack(s){if(!s.buffer){const ac=audio();let bytes;
   s.buffer=await ac.decodeAudioData(bytes);s.duration=s.buffer.duration;}
   if(!s.peaks){const result=await analyze(s.buffer);Object.assign(s,result);}return s;}
 async function startGame(){if(splashOpen||busy||state==='playing'||state==='paused'||($('controlSetup').open||$('deleteSongDialog').open))return;if(!inputMethod){openControlSetup();return;}if(!songConfirmed){goToSongs();return;}if(inputMethod==='duo'){GuitarDuo.open({autoBoost,shakeEnabled,song:songs[selected],levelName:difficulties[difficulty].name,window:difficulties[difficulty].window,light:chosenLightMode,theme:trackTheme,calibration,audio,getTrack,tempoProfile:track=>tempoProfile(track,difficulty),makeChart:(track,profile)=>RhythmAnalysis.chartFromPeaks(track.peaks||[],chartSettings(track,difficulty,profile,'stick'),track.duration),gain:()=>gain,outputDelay:estimateOutputDelay,onClose:()=>{if(state==='result')state='menu';},onChangeSong:chooseAnotherSong});return;}if(inputMethod==='stick'&&!gamepadConnected){openControlSetup('stick');return;}busy=true;const ticket=++session;showOverlay('<div class="eyebrow">MEMUAT LAGU</div><h2>Siapkan kontrolmu…</h2><p>Menganalisis serangan nada, vokal, melodi gitar, tempo, dan sustain pada lagu.</p>');lockSettings(true);
-try{await audio().resume();const track=await getTrack(songs[selected]);if(ticket!==session)return;activeTrack=track;playMotion=tempoProfile(track,difficulty);chart=createChart(track);missCursor=0;lastProgress=-1;clearHolds();if(!chart.length)throw Error('Tidak ada ketukan yang cukup jelas pada audio ini. Coba lagu lain.');score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();$('overlay').classList.add('hide');$('judge').textContent='';pausedAt=-countInSeconds(playMotion,calibration);state='playing';clearTouchInputs();applyGameQuality();$('playingState').textContent='SEDANG BERMAIN';$('pause').disabled=false;$('pause').textContent='Ⅱ';$('stop').disabled=false;setTitle(track);lockSettings(true);schedule(pausedAt);updateBoost();}
+try{await audio().resume();const [,track]=await Promise.all([GuitarEffects.prepare(audioCtx),getTrack(songs[selected])]);if(ticket!==session)return;activeTrack=track;playMotion=tempoProfile(track,difficulty);chart=createChart(track);missCursor=0;lastProgress=-1;clearHolds();if(!chart.length)throw Error('Tidak ada ketukan yang cukup jelas pada audio ini. Coba lagu lain.');score=combo=maxCombo=hits=misses=perfect=0;resetBoost();stats();$('overlay').classList.add('hide');$('judge').textContent='';pausedAt=-countInSeconds(playMotion,calibration);state='playing';clearTouchInputs();applyGameQuality();$('playingState').textContent='SEDANG BERMAIN';$('pause').disabled=false;$('pause').textContent='Ⅱ';$('stop').disabled=false;setTitle(track);lockSettings(true);schedule(pausedAt);updateBoost();}
 catch(e){if(ticket!==session)return;menu();$('importStatus').textContent='Tidak bisa memulai: '+(e.message||'audio tidak terbaca');}finally{if(ticket===session)busy=false;}}
 // Establish the mapping from the scheduled audio event to monotonic performance time ONCE.
  // A fixed rate avoids repeated latency corrections causing the runway to hesitate.
@@ -737,16 +737,16 @@ function paintFlame(g,lane,now,held,over=false){
 function drawWhammyRibbon(a,b,aw,bw,hue,level,now,lane){
   const distance=a.y-b.y,segments=Math.max(8,Math.min(32,Math.ceil(distance/10)));
   const left=[],right=[],mid=[];
-  const amplitude=Math.min(a.w*.23,17,5+12*level)*level;
+  const widthBoost=1+.65*level;
   for(let j=0;j<=segments;j++){
     const u=j/segments,baseX=a.x+(b.x-a.x)*u,y=a.y+(b.y-a.y)*u;
-    const envelope=Math.min(1,u*7,(1-u)*7);
-    const x=baseX+Math.sin(u*Math.PI*2*Math.max(1,distance/96)-now*.018+lane*.6)*amplitude*envelope;
-    const width=aw+(bw-aw)*u;
+    const x=baseX+GuitarEffects.waveOffset(a.w,level,u,distance,now/1000,lane);
+    const width=(aw+(bw-aw)*u)*widthBoost;
     left.push([x-width,y]);right.push([x+width,y]);mid.push([x,y]);
   }
-  poly(left.concat(right.reverse()),hue+'ee');
-  ctx.strokeStyle='#ffffffe5';ctx.lineWidth=Math.max(1.5,aw*.62);
+  ctx.shadowColor=hue;ctx.shadowBlur=lightMode?0:12+6*level;
+  poly(left.concat(right.reverse()),hue+'ee');ctx.shadowBlur=0;
+  ctx.strokeStyle='#fffffff0';ctx.lineWidth=Math.max(2,aw*.82);
   ctx.lineJoin='round';ctx.beginPath();
   mid.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();
 }

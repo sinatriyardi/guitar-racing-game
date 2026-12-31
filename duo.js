@@ -83,7 +83,7 @@ function open(opts){
   init();if(document.fullscreenElement&&document.fullscreenElement!==el)document.exitFullscreen?.().catch(()=>{});options=opts;returnFocus=document.activeElement;el.hidden=false;document.body.classList.add('duo-open');document.getElementById('gameApp').inert=true;
   $('Song').textContent=opts.song.title+' · '+opts.levelName;$('TrackTitle').textContent=opts.song.title;setMode(mode);lobby();$('Back').focus();
 }
-function stopAudio(){if(source){try{source.stop()}catch{}try{source.disconnect()}catch{}source=null;}}
+function stopAudio(){root.GuitarEffects.stop();if(source){try{source.stop()}catch{}try{source.disconnect()}catch{}source=null;}}
 async function close(changeSong=false){const opts=options,focus=returnFocus;loadTicket++;stopAudio();phase='closed';assigning=null;if(document.fullscreenElement===el)try{await document.exitFullscreen();}catch{}el.hidden=true;document.body.classList.remove('duo-open');document.getElementById('gameApp').inert=false;opts?.onClose?.();if(changeSong){opts?.onChangeSong?.();return;}if(focus?.isConnected)focus.focus();}
 function lobby(){loadTicket++;stopAudio();phase='lobby';assigning=null;$('Play').hidden=true;$('Lobby').hidden=false;$('Modal').hidden=true;$('Message').textContent='';connectionSignature='';renderSetup(getPads());}
 function choose(i){assigning={i,slot:-1,release:null,reset:!!mapping[i]};$('Message').textContent='Pemain '+(i+1)+': tekan tombol pada stik yang ingin digunakan.';renderSetup(getPads());}
@@ -126,7 +126,7 @@ function processSetup(pads,edges,inputs){
 async function start(){
   const pads=getPads();if(!mapping.every(m=>ready(m,pads))){lobby();setText($('Message'),'Kedua stik harus terhubung sebelum mulai.');return;}
   const ticket=++loadTicket;phase='loading';$('Start').disabled=true;$('Resume').disabled=true;setText($('Message'),'Menganalisis ketukan dan menyiapkan dua lintasan…');if(!$('Play').hidden){setText($('ModalTitle'),'Memuat lagu…');setText($('ModalText'),'Menyiapkan dua lintasan.');}
-  try{await options.audio().resume();const loaded=await options.getTrack(options.song);if(ticket!==loadTicket)return;
+  try{await options.audio().resume();const [,loaded]=await Promise.all([root.GuitarEffects.prepare(options.audio()),options.getTrack(options.song)]);if(ticket!==loadTicket)return;
     if(!mapping.every(m=>ready(m,getPads())))throw Error('Salah satu stik terputus. Hubungkan kembali kedua stik.');
     track=loaded;profile=options.tempoProfile(track);chart=options.makeChart(track,profile);w=options.window;if(!chart.length)throw Error('Tidak ada nada yang cukup jelas.');
     players=[createPlayer(chart,options.autoBoost),createPlayer(chart,options.autoBoost)];makeBoards();$('Lobby').hidden=true;$('Play').hidden=false;$('Modal').hidden=true;$('ModeName').textContent=mode==='tandem'?'TANDEM · SKOR BERSAMA':'VERSUS · DUEL';$('SharedLabel').textContent=mode==='tandem'?'SKOR TIM':'SELISIH SKOR';$('Resume').disabled=false;$('Pause').disabled=false;phase='playing';uiAt=0;pausedAt=-Math.max(2.5,profile.travelSeconds+.35+Math.max(0,options.calibration/1000));schedule(pausedAt);renderStats(pausedAt);
@@ -143,7 +143,7 @@ function makeBoards(){
   const parent=$('Boards');parent.replaceChildren();boards=players.map((p,i)=>{const card=document.createElement('article');card.className='duo-board';card.dataset.player=i;
     card.innerHTML='<div class="duo-playerbar"><div><h3>Pemain '+(i+1)+'</h3><strong class="duo-score">0</strong></div><div class="duo-mini"><span>Kombo <b class="duo-combo">0</b></span><span>Akurasi <b class="duo-accuracy">—</b></span></div></div><div class="duo-highway"><canvas aria-label="Lintasan Pemain '+(i+1)+'"></canvas><div class="duo-overdrive" aria-hidden="true">ϟ OVERDRIVE 2×</div><div class="duo-judge"></div></div><div class="duo-foot"><span class="duo-mult">1×</span><div class="duo-energy"><small>OVERDRIVE <b>0/20</b></small><div><i></i></div></div><button class="duo-boost" disabled>ϟ 2×</button></div>';
     parent.append(card);const canvas=card.querySelector('canvas'),q=s=>card.querySelector(s),board={card,canvas,ctx:canvas.getContext('2d'),score:q('.duo-score'),combo:q('.duo-combo'),accuracy:q('.duo-accuracy'),judge:q('.duo-judge'),mult:q('.duo-mult'),energy:q('.duo-energy b'),fill:q('.duo-energy i'),boost:q('.duo-boost'),banner:q('.duo-overdrive'),base:null,width:0,height:0};
-    board.boost.onclick=()=>{const t=clock(performance.now())+options.calibration/1000;if(phase==='playing'&&activateBoost(p,t))feedback(p,'OVERDRIVE '+multiplier(p,t)+'×!',t);};return board;
+    board.boost.onclick=()=>{const t=clock(performance.now())+options.calibration/1000;if(phase==='playing'&&activateBoost(p,t)){root.GuitarEffects.cheer(options.audio(),options.gain());feedback(p,'OVERDRIVE '+multiplier(p,t)+'×!',t);}};return board;
   });
 }
 function renderStats(t){
@@ -167,7 +167,11 @@ function drawBoard(b,p,t){
   const over=p.boostUntil>t&&phase!=='result',hue=lane=>over?BOOST_COLOR:colors[lane];
   const travel=profile.travelSeconds,pos=time=>1-(time-t)/travel,point=(lane,pr)=>geometry(ww,hh,lane,pr);
   function tail(n,from,to,active){const lo=clamp(pos(to),0,1.06),hi=clamp(pos(from),0,1.06);if(hi<0||lo>1.06||hi-lo<.001)return;const a=point(n.lane,hi),z=point(n.lane,lo);c.lineCap='round';c.strokeStyle=hue(n.lane);c.lineWidth=Math.max(4,a.r*.27);c.beginPath();c.moveTo(a.x,a.y);
-    if(active&&p.whammy>.05){for(let i=1;i<=16;i++){const f=i/16,v=point(n.lane,hi+(lo-hi)*f);c.lineTo(v.x+Math.sin(f*17-t*19)*p.whammy*9*Math.sin(f*Math.PI),v.y);}}else c.lineTo(z.x,z.y);c.stroke();}
+    if(active&&p.whammy>.05&&phase==='playing'){
+      c.lineWidth*=1+.65*p.whammy;const distance=a.y-z.y,segments=clamp(Math.ceil(distance/9),10,32);
+      for(let i=1;i<=segments;i++){const f=i/segments,v=point(n.lane,hi+(lo-hi)*f);c.lineTo(v.x+root.GuitarEffects.waveOffset(a.road/5,p.whammy,f,distance,t,n.lane),v.y);}
+      c.stroke();c.strokeStyle='#ffffffe5';c.lineWidth=Math.max(1.5,c.lineWidth*.38);c.stroke();
+    }else{c.lineTo(z.x,z.y);c.stroke();}}
   function head(n,pr){const v=point(n.lane,pr);c.fillStyle=hue(n.lane);c.beginPath();c.ellipse(v.x,v.y,v.r,v.h,0,0,2*Math.PI);c.fill();c.fillStyle='#ffffffb9';c.beginPath();c.ellipse(v.x,v.y-v.h*.23,v.r*.51,v.h*.42,0,0,2*Math.PI);c.fill();c.lineWidth=1.5;c.strokeStyle='#080917af';c.beginPath();c.ellipse(v.x,v.y,v.r,v.h,0,0,2*Math.PI);c.stroke();}
   // Fixed vertical position rate: no easing, no moving grid, no perspective slowdown.
   for(let i=p.cursor;i<p.groups.length;i++){const g=p.groups[i];if(g.t>t+travel)break;if(g.status)continue;const pr=pos(g.t);if(pr>1.1)continue;if(g.notes.length>1&&pr>=0){const a=point(g.notes[0].lane,pr),z=point(g.notes[g.notes.length-1].lane,pr);c.beginPath();c.moveTo(a.x,a.y);c.lineTo(z.x,z.y);c.strokeStyle=over?'#a9eeffdc':'#f2f0daab';c.lineWidth=2;c.stroke();}for(const n of g.notes){if(n.duration>0)tail(n,n.t,n.end,false);if(pr>=0)head(n,pr);}}
@@ -187,7 +191,10 @@ function frame(now){
     if(!mapping.every(m=>ready(m,pads))){pause('Satu stik Bluetooth terputus.');return;}
     players.forEach((p,i)=>{const m=mapping[i],g=pads.find(g=>g.index===m.index),set=next.get(m.index)||new Set(),pressed=edges.get(m.index)||[],held=new Set(),lanes=[];
       m.map.slice(0,5).forEach((code,lane)=>{if(set.has(code))held.add(lane);if(pressed.includes(code))lanes.push(lane);});
-      const wave=m.map[6]?Number(set.has(m.map[6])):Math.max(0,Math.max(0,...[2,3].filter(j=>!m.map.includes('a'+j+'+')&&!m.map.includes('a'+j+'-')).map(j=>Math.abs(g.axes?.[j]||0)))-.22);tickPlayer(p,aligned,w,held,lanes,pressed.includes(m.map[5]),wave);
+      const analog=Math.max(0,Math.max(0,...[2,3].filter(j=>!m.map.includes('a'+j+'+')&&!m.map.includes('a'+j+'-')).map(j=>Math.abs(g.axes?.[j]||0)))-.22)/.78;
+      const wave=Math.max(m.map[6]?Number(set.has(m.map[6])):0,clamp(analog,0,1)),before=p.boostUntil;
+      tickPlayer(p,aligned,w,held,lanes,pressed.includes(m.map[5]),wave);
+      if(p.boostUntil>before)root.GuitarEffects.cheer(options.audio(),options.gain());
     });
     if(now-uiAt>=60){uiAt=now;renderStats(t);}if(t>track.duration+Math.max(.3,w-options.calibration/1000+.12)){finish(aligned);return;}
   }

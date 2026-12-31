@@ -25,8 +25,8 @@ function spectrum(samples,center,r,i,pre){
 }
 function median(values){if(!values.length)return 0;const v=Array.from(values).sort((a,b)=>a-b);return v[(v.length-1)>>1];}
 function pitchDistance(a,b){return Math.abs(a-b);}
-function estimateTempo(flux,peaks,onsets=[],minBpm=65,maxBpm=200){
-  if(peaks.length<8||flux.length<100)return {bpm:null,beat:null,phase:0,confidence:0};
+function estimateTempo(flux,peaks,onsets=[],minBpm=50,maxBpm=200){
+  if(Math.max(peaks.length,onsets.length)<7||flux.length<100)return {bpm:null,beat:null,phase:0,confidence:0};
   const minLag=Math.round(60/maxBpm/HOP),maxLag=Math.round(60/minBpm/HOP),scores=new Float32Array(maxLag+2);
   const mean=flux.reduce((a,b)=>a+b,0)/flux.length,x=new Float32Array(flux.length);
   let base=0;for(let i=0;i<x.length;i++){x[i]=Math.max(0,flux[i]-mean*.70);base+=x[i]*x[i];}
@@ -226,6 +226,24 @@ function extraGuitarAttacks(events,onsets,track,pitch,mask,floors){
     const newPitch=last>=0&&Math.abs(p-last)>2;
     if(post<floor*1.2||post<Math.max(floor*1.2,pre*(newPitch?1.13:1.50))||track.quality[Math.min(track.quality.length-1,f+3)]<.27)continue;
     result.push({t:o.t,frame:f,pitch:p,source:'instrument',strength:1.05+.38*Math.min(4,o.strength),duration:0,brightness:440*2**((p-69)/12),quality:track.quality[f],reason:'reattack',energyAttack:true,prominence:clamp((post-pre)/Math.max(post,floor),0,1),vowelChange:false,speechShape:0,silenceFrames:0,accent:clamp(o.strength/3.25,0,1)});
+  }
+  return result;
+}
+function recoverLeadAttacks(events,fast,voice,guitar,vp,gp,mask,floors){
+  const result=[],known=events.slice().sort((a,b)=>a.t-b.t);
+  for(const o of fast){
+    if(o.strength<.48||nearbyOnset(known,o.t,.095)||nearbyOnset(result,o.t,.095))continue;
+    const f=Math.round(o.t/HOP),vocal=avg(mask,f+1,f+8)>.56;
+    const track=vocal?voice:guitar,pitches=vocal?vp:gp,floor=floors[f]||.000065;
+    const p=stablePitch(pitches,f+1,7,5),previous=stablePitch(pitches,Math.max(0,f-9),6,4);
+    if(p<0||avg(track.quality,f+1,f+7)<.38)continue;
+    const before=avg(track.energy,f-7,f-2),after=avg(track.energy,f+2,f+8),early=avg(track.energy,f,f+3);
+    const rise=(after-before)/Math.max(after,floor),shape=Math.abs(avg(track.shape,f+2,f+7)-avg(track.shape,f-7,f-2));
+    const changed=previous<0||Math.abs(p-previous)>1.55;
+    // Real attacks only: no extra note from a drum hit underneath a held lead.
+    if(after<floor*1.7||after<early*.70||rise<(changed?.26:.44))continue;
+    if(vocal&&!changed&&shape<.54)continue;
+    result.push({t:o.t,frame:f,pitch:p,source:vocal?'vocal':'instrument',strength:1.1+rise,duration:0,brightness:440*2**((p-69)/12),quality:track.quality[f],reason:'reattack',energyAttack:true,prominence:clamp(rise,0,1),vowelChange:vocal&&shape>.54,speechShape:shape,silenceFrames:0,accent:clamp(o.strength,0,1)});
   }
   return result;
 }
@@ -651,7 +669,10 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
   const rhythm=rhythmicOnsets(flux);
   refineRhythm(merged,rhythm.onsets,voice,guitar);
   for(const event of extraGuitarAttacks(merged,rhythm.onsets,guitar,gp,mask,floors))merged.push(event);
-  refineAttackTiming(merged,shortAttacks(samples,stereo?side:null),voice,guitar);
+  const fastAttacks=shortAttacks(samples,stereo?side:null);
+  // The fast edge pass can detect softer repeated picks missed by the FFT.
+  for(const e of recoverLeadAttacks(merged,fastAttacks,voice,guitar,vp,gp,mask,floors))merged.push(e);
+  refineAttackTiming(merged,fastAttacks,voice,guitar);
   for(const e of merged)freshUpperLead(e,bank,frames);
   merged.sort((a,b)=>a.t-b.t||(a.source==='vocal'?-1:1));
   const edges=[];
@@ -727,33 +748,61 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
   // The beat grid still follows the overall rhythmic clock; the actual notes
   // retain measured vocal/guitar timings instead of being snapped to a grid.
   const tempo=estimateTempo(rhythm.novelty,filtered,rhythm.onsets),scroll=scrollTempo(tempo,rhythm.novelty,filtered,rhythm.onsets),counts={vocal:0,instrument:0};
+  // Overlapping rhythmic windows detect accelerando and slow sections. The
+  // visual scroll stays at the track-wide pulse; density adapts per phrase.
   const localTempos=[];
-  if(duration>=12){
+  if(duration>=10){
     let p0=0,p1=0,o0=0,o1=0;
-    for(let center=5;center<duration+1;center+=6){
-      const a=Math.max(0,center-5),b=Math.min(duration,center+5);
+    for(let center=4;center<duration;center+=3){
+      const a=Math.max(0,center-4),b=Math.min(duration,center+4);
       while(p0<filtered.length&&filtered[p0].t<a)p0++;p1=Math.max(p1,p0);while(p1<filtered.length&&filtered[p1].t<b)p1++;
       while(o0<rhythm.onsets.length&&rhythm.onsets[o0].t<a)o0++;o1=Math.max(o1,o0);while(o1<rhythm.onsets.length&&rhythm.onsets[o1].t<b)o1++;
-      const local=estimateTempo(rhythm.novelty.subarray(Math.floor(a/HOP),Math.ceil(b/HOP)),filtered.slice(p0,p1),rhythm.onsets.slice(o0,o1),50,200);
-      if(local.beat&&local.confidence>=.24)localTempos.push({center,...local});
+      const novelty=rhythm.novelty.subarray(Math.floor(a/HOP),Math.ceil(b/HOP)),localPeaks=filtered.slice(p0,p1),localOnsets=rhythm.onsets.slice(o0,o1);
+      const local=estimateTempo(novelty,localPeaks,localOnsets,50,200);
+      if(local.beat&&local.confidence>=.24){
+        const pulse=scrollTempo(local,novelty,localPeaks,localOnsets);
+        localTempos.push({center,...local,bpm:pulse.scrollBpm||local.bpm});
+      }
     }
+  }
+  // Blend adjacent estimates in time to avoid a sudden change in how
+  // densely notes are selected when a phrase straddles a window edge.
+  // Reliable sections correct half/double-tempo errors in a whole-song
+  // estimate. For genuinely changing songs, choose a representative speed
+  // between the sections rather than letting the runway jump mid-note.
+  let representativeBpm=scroll.scrollBpm||tempo.bpm||null,representativeConfidence=scroll.scrollConfidence||tempo.confidence||0;
+  if(localTempos.length>=2){
+    let total=0,weight=0,confidence=0;
+    for(const l of localTempos){const w=l.confidence;total+=Math.log(l.bpm)*w;weight+=w;confidence+=w*w;}
+    representativeBpm=Math.round(Math.exp(total/Math.max(.0001,weight)));
+    representativeConfidence=confidence/Math.max(.0001,weight);
+  }
+  const globalBpm=representativeBpm||120;
+  function bpmAt(t){
+    if(!localTempos.length)return globalBpm;
+    let nearest=0;while(nearest+1<localTempos.length&&localTempos[nearest+1].center<=t)nearest++;
+    const a=localTempos[nearest],b=localTempos[nearest+1];
+    if(t<a.center-5||t>a.center+5&&(!b||t<b.center-5))return globalBpm;
+    if(!b||t<=a.center||b.center-a.center>6)return Math.abs(t-a.center)>5?globalBpm:a.bpm;
+    const u=clamp((t-a.center)/(b.center-a.center),0,1);
+    return a.bpm+(b.bpm-a.bpm)*u;
   }
   let section=0;
   for(const e of filtered){
-    counts[e.source]++;
+    counts[e.source]++;e.localBpm=Math.round(bpmAt(e.t));
     const o=nearbyOnset(rhythm.onsets,e.t,.065);
     e.accent=Math.max(e.accent||0,o?clamp(o.strength/3.25,0,1):0);
     while(section+1<localTempos.length&&Math.abs(localTempos[section+1].center-e.t)<Math.abs(localTempos[section].center-e.t))section++;
     const local=localTempos[section],grid=local&&Math.abs(local.center-e.t)<=6?local:tempo;
     if(grid.beat&&grid.confidence>.18){
-      const step=grid.beat/2,offset=e.t-grid.phase;
+      const step=(grid===local?60/grid.bpm:grid.beat)/2,offset=e.t-grid.phase;
       const distance=Math.abs(offset-Math.round(offset/step)*step);
       // Accent selection uses beat phase as support; do not move swung or
       // syncopated notes, and never invent weak attacks.
       e.beatFit=clamp(1-distance/.10,0,1);
     }
   }
-  return {peaks:filtered.map(({frame,quality,reason,energyAttack,prominence,vowelChange,speechShape,silenceFrames,acousticEnd,continuity,...e})=>e),bpm:tempo.bpm,beat:tempo.beat,phase:tempo.phase,confidence:tempo.confidence,...scroll,leadCounts:counts};
+  return {peaks:filtered.map(({frame,quality,reason,energyAttack,prominence,vowelChange,speechShape,silenceFrames,acousticEnd,continuity,...e})=>e),bpm:tempo.bpm,beat:tempo.beat,phase:tempo.phase,confidence:tempo.confidence,scrollBpm:representativeBpm,scrollConfidence:representativeConfidence,tempoSections:localTempos.map(({center,bpm,confidence})=>({center,bpm,confidence})),leadCounts:counts};
 }
 // Choose the most musical playable subset across the whole phrase instead of
 // greedily replacing one note at a time. The weight is positive even for
@@ -761,12 +810,19 @@ function analyzeSamples(samples,duration=samples.length/RATE,side=null){
 function selectPlayablePeaks(peaks,settings,duration){
   const items=(peaks||[]).filter(p=>Number.isFinite(p.t)&&p.t>=0&&p.t<duration).slice().sort((a,b)=>a.t-b.t);
   const n=items.length,dp=new Float64Array(n+1),previous=new Int32Array(n),take=new Uint8Array(n);
-  let cursor=0;const gap=Math.max(.06,settings.gap||.24);
+  const baseGap=Math.max(.06,settings.gap||.24);
+  function gapFor(p){
+    if(!settings.adaptiveTempo)return baseGap;
+    const bpm=clamp(Number(p.localBpm)||Number(settings.bpm)||120,50,200);
+    const scale=clamp(120/bpm,.73,1.40);
+    return Math.max(settings.minGap||.10,baseGap*scale);
+  }
   for(let i=0;i<n;i++){
-    const p=items[i];while(cursor<i&&items[cursor].t<=p.t-gap+1e-7)cursor++;
-    previous[i]=cursor;
+    const p=items[i],gap=gapFor(p);let lo=0,hi=i;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(items[mid].t<=p.t-gap+1e-7)lo=mid+1;else hi=mid;}
+    const cursor=lo;previous[i]=cursor;
     const weight=.82+.45*clamp(Number(p.strength)||1,0,2.6)+(p.source==='vocal'?.52:0)
-      +.22*clamp(p.accent||0,0,1)+.14*clamp(p.beatFit||0,0,1)
+      +.31*clamp(p.accent||0,0,1)+.23*clamp(p.beatFit||0,0,1)
       +((p.duration||0)>=MIN_SUSTAIN?.48+Math.min(.24,(p.duration||0)*.12):0);
     const chosen=dp[cursor]+weight;
     if(chosen>dp[i]+1e-7){dp[i+1]=chosen;take[i]=1;}else dp[i+1]=dp[i];
@@ -823,5 +879,5 @@ function chartFromPeaks(peaks,settings,duration){
   }
   return chart;
 }
-return {RATE,HOP,MIN_SUSTAIN,VERSION:31,toMono,toAnalysisAudio,analyzeSamples,chartFromPeaks};
+return {RATE,HOP,MIN_SUSTAIN,VERSION:34,toMono,toAnalysisAudio,analyzeSamples,chartFromPeaks};
 });
